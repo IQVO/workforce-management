@@ -1,0 +1,348 @@
+{
+  "apiVersion": "warehouse/mcp-primitives/v1",
+  "server": "com.warehouse.wes/workforce-management",
+  "tools": [
+    {
+      "_meta": {
+        "com.warehouse/authority": "L3"
+      },
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "readOnlyHint": false
+      },
+      "description": "Assign an associate to a process path, ending their prior active assignment if any. Rejected if the associate is unknown, lacks the path's required certification, is on break, or the shift has ended.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "associateId": {
+            "type": "string",
+            "description": "the associate to place on the path"
+          },
+          "pathId": {
+            "type": "string",
+            "description": "the process path to assign the associate to; the associate must hold the matching certification"
+          },
+          "proposalId": {
+            "type": "string",
+            "description": "optional id of the proposal this assignment executes, recorded on the LaborAssigned event for attribution (max 128 characters)"
+          },
+          "approvedBy": {
+            "type": "string",
+            "description": "optional id of the human who approved the proposal, recorded on the LaborAssigned event for attribution (max 128 characters)"
+          },
+          "agentId": {
+            "type": "string",
+            "description": "optional id of the calling agent, recorded on the LaborAssigned event for attribution (max 128 characters)"
+          }
+        },
+        "required": [
+          "associateId",
+          "pathId"
+        ],
+        "additionalProperties": false
+      },
+      "name": "assign_labor",
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "associateId": {
+            "type": "string"
+          },
+          "pathId": {
+            "type": "string"
+          },
+          "assignmentId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "associateId",
+          "pathId",
+          "assignmentId"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "_meta": {
+        "com.warehouse/authority": "L1"
+      },
+      "annotations": {
+        "idempotentHint": false,
+        "readOnlyHint": true
+      },
+      "description": "Return planned vs active heads for a process path within a site's committed shift plan, and whether it is understaffed. Identify the site with siteCode (the canonical argument: it is both the plan key and the associate scope); buildingId is deprecated in favour of siteCode, accepted as an alias for the plan key only and not scoped by site. Read-only; surfaces the gap, it does not move anyone.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "siteCode": {
+            "type": "string",
+            "description": "the canonical site code (the facility-layout Site code, e.g. WH1): the key of the committed shift plan AND the associate scope; when given, count only associates with an active shift at that site. Required unless the deprecated buildingId is given"
+          },
+          "buildingId": {
+            "type": "string",
+            "description": "DEPRECATED, use siteCode. The legacy name of the plan key (same value); a call giving only buildingId is not scoped by site and counts across every site"
+          },
+          "shiftId": {
+            "type": "string",
+            "description": "the shift whose committed plan to read the gap from"
+          },
+          "pathId": {
+            "type": "string",
+            "description": "the process path to measure planned-vs-active heads for (e.g. pack, pick, stow)"
+          }
+        },
+        "required": [
+          "shiftId",
+          "pathId"
+        ],
+        "additionalProperties": false
+      },
+      "name": "get_staffing_gap",
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "buildingId": {
+            "type": "string"
+          },
+          "shiftId": {
+            "type": "string"
+          },
+          "pathId": {
+            "type": "string"
+          },
+          "plannedHeads": {
+            "type": "integer"
+          },
+          "activeHeads": {
+            "type": "integer"
+          },
+          "understaffed": {
+            "type": "boolean"
+          },
+          "siteCode": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "buildingId",
+          "shiftId",
+          "pathId",
+          "plannedHeads",
+          "activeHeads",
+          "understaffed"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "_meta": {
+        "com.warehouse/authority": "L1"
+      },
+      "annotations": {
+        "idempotentHint": false,
+        "readOnlyHint": true
+      },
+      "description": "Return the workforce Labor Utilization & Staffing report (shifts started/ended, break count and avg break seconds, certifications, labor assigned/reassigned, understaffing events) for a time window, optionally filtered by process path. Reads via the workforce-reports REST service.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "from": {
+            "type": "string",
+            "description": "start of the window, inclusive, RFC3339 (required)"
+          },
+          "to": {
+            "type": "string",
+            "description": "end of the window, exclusive, RFC3339 (required)"
+          },
+          "pathId": {
+            "type": "string",
+            "description": "optional process-path filter (e.g. pack, pick, stow); empty rows are the building-wide associate-scoped bucket"
+          },
+          "granularity": {
+            "type": "string",
+            "description": "optional time bucket granularity; only 'hour' is supported, and omitting it means hour"
+          }
+        },
+        "required": [
+          "from",
+          "to"
+        ],
+        "additionalProperties": false
+      },
+      "name": "get_workforce_labor_report",
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "rows": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "object",
+              "properties": {
+                "pathId": {
+                  "type": "string"
+                },
+                "hourBucket": {
+                  "type": "string"
+                },
+                "shiftsStarted": {
+                  "type": "integer"
+                },
+                "shiftsEnded": {
+                  "type": "integer"
+                },
+                "breaks": {
+                  "type": "integer"
+                },
+                "avgBreakSeconds": {
+                  "type": "number"
+                },
+                "certifications": {
+                  "type": "integer"
+                },
+                "laborAssigned": {
+                  "type": "integer"
+                },
+                "laborReassigned": {
+                  "type": "integer"
+                },
+                "understaffingEvents": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "pathId",
+                "hourBucket",
+                "shiftsStarted",
+                "shiftsEnded",
+                "breaks",
+                "avgBreakSeconds",
+                "certifications",
+                "laborAssigned",
+                "laborReassigned",
+                "understaffingEvents"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "rows"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "_meta": {
+        "com.warehouse/authority": "L2"
+      },
+      "annotations": {
+        "idempotentHint": false,
+        "readOnlyHint": true
+      },
+      "description": "Compute the headcount needed to cover a path's charge at a planned rate (ceil(charge/rate)) for a site (siteCode; buildingId is deprecated in favour of siteCode and is an alias with the same value). A pure proposal; it commits nothing and a human still commits the shift plan.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "siteCode": {
+            "type": "string",
+            "description": "the canonical site code (the facility-layout Site code, e.g. WH1) the proposal is for. Required unless the deprecated buildingId is given"
+          },
+          "buildingId": {
+            "type": "string",
+            "description": "DEPRECATED, use siteCode. Alias of siteCode with the same value; sending both with different values is rejected"
+          },
+          "pathId": {
+            "type": "string",
+            "description": "the process path to size (e.g. pack, pick, stow)"
+          },
+          "shiftId": {
+            "type": "string",
+            "description": "optional: the shift whose published labour plan to read. Omit charge and name shiftId to get the heads warehouse-planning requires for this site, shift and path (no trim); nothing published is an error, never zero heads"
+          },
+          "charge": {
+            "type": [
+              "null",
+              "number"
+            ],
+            "description": "DEPRECATED, optional: the work charge (units) the path must clear this shift; when given, heads are sized from it as before and plannedRate is required"
+          },
+          "plannedRate": {
+            "type": "number",
+            "description": "optional: the planned rate (units per head) used to size headcount from a charge; must be greater than zero when charge is given"
+          }
+        },
+        "required": [
+          "pathId"
+        ],
+        "additionalProperties": false
+      },
+      "name": "propose_path_heads",
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "siteCode": {
+            "type": "string"
+          },
+          "buildingId": {
+            "type": "string"
+          },
+          "pathId": {
+            "type": "string"
+          },
+          "shiftId": {
+            "type": "string"
+          },
+          "charge": {
+            "type": [
+              "null",
+              "number"
+            ]
+          },
+          "plannedRate": {
+            "type": "number"
+          },
+          "proposedHeads": {
+            "type": "integer"
+          },
+          "rateSource": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "siteCode",
+          "buildingId",
+          "pathId",
+          "plannedRate",
+          "proposedHeads"
+        ],
+        "additionalProperties": false
+      }
+    }
+  ],
+  "resources": [],
+  "resourceTemplates": [
+    {
+      "description": "Planned-vs-active heads and understaffed flag for one process path within a site's committed shift plan; siteCode is both the plan key and the associate scope.",
+      "mimeType": "application/json",
+      "name": "staffing gap",
+      "uriTemplate": "staffing://sites/{siteCode}/{shiftId}/{pathId}/gap"
+    },
+    {
+      "description": "DEPRECATED, use staffing://sites/{siteCode}/{shiftId}/{pathId}/gap: buildingId is the legacy name of the plan key (same value) and this template is not scoped by site.",
+      "mimeType": "application/json",
+      "name": "staffing gap (buildingId, deprecated)",
+      "uriTemplate": "staffing://{buildingId}/{shiftId}/{pathId}/gap"
+    }
+  ],
+  "prompts": [
+    {
+      "description": "Standard operating procedure for reading staffing gaps and covering understaffed paths with certified, available associates.",
+      "name": "cover_staffing_gaps"
+    }
+  ]
+}
