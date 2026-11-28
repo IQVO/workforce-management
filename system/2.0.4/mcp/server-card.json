@@ -1,0 +1,20 @@
+{
+  "name": "com.warehouse.wes/workforce-management",
+  "version": "2.0.4",
+  "title": "Workforce Management MCP",
+  "description": "Shift planning and labor assignment.",
+  "websiteUrl": "https://iqvo.github.io/workforce-management/",
+  "repository": {
+    "url": "https://github.com/IQVO/workforce-management",
+    "source": "github"
+  },
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "http://localhost:8010/api/mcp/workforce-management",
+      "protocolVersions": [
+        "2026-07-28"
+      ]
+    }
+  ]
+}
