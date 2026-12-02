@@ -25,6 +25,8 @@ func TestResolveSiteKey(t *testing.T) {
 		{"blank is absent: siteCode blank, buildingId set", "   ", "bldg-1", "bldg-1", nil},
 		{"blank is absent: both blank", "  ", " ", "", ErrMissingSiteKey},
 		{"whitespace is trimmed before comparing", " WH1 ", "WH1", "WH1", nil},
+		{"blank is absent: siteCode set, buildingId blank", "WH1", "   ", "WH1", nil},
+		{"buildingId is returned trimmed", "", " bldg-1 ", "bldg-1", nil},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
