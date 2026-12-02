@@ -30,6 +30,9 @@ func TestResolveGapLookup(t *testing.T) {
 		{"both different: ADR 0034 as before (building keys, site scopes)", "WH1", "bldg-1", "bldg-1", "WH1", false},
 		{"neither", "", "", "", "", true},
 		{"blank siteCode and buildingId", "  ", " ", "", "", true},
+		{"blank buildingId: siteCode keys and scopes", "WH1", "   ", "WH1", "WH1", false},
+		{"buildingId is trimmed before it keys the plan", "", " bldg-1 ", "bldg-1", "", false},
+		{"siteCode is trimmed into the scope", " WH1 ", "", "WH1", "WH1", false},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
