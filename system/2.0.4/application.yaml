@@ -1,0 +1,34 @@
+# workforce-management 2.0.4 (v2.0.4, 9ee15f3) - System Assets & Interaction Standard v0.4
+apiVersion: warehouse/application/v1
+application:
+  id: workforce-management
+  name: Workforce Management
+  kind: bounded-context
+  version: 2.0.4
+  description: Workforce Management — shift planning and labor assignment, stops deliberately at the path
+    boundary
+  repository: https://github.com/IQVO/workforce-management
+  owners:
+  - claudioed
+  lifecycle: production
+subdomain:
+  id: wes
+  name: WES
+  summary: 'Warehouse Execution System: planning, releasing and executing work on the floor.'
+boundedContext:
+  id: workforce-management
+  name: Workforce Management
+  classification: Supporting
+  tier: WES
+  purpose: 'Shift planning and labor assignment. Stops deliberately at the process-path boundary: it assigns
+    people to paths, it does not plan work.'
+  publishes:
+  - warehouse.workforce.analytics
+  - warehouse.workforce.events
+tags:
+- associate
+- shift-plan
+- assignment
+- staffing
+assets: system-assets.yaml
+interactions: interactions.yaml
