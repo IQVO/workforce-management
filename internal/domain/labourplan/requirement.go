@@ -59,12 +59,19 @@ type Requirement struct {
 // heads are not negative and the version is at least 1. Every failure wraps
 // ErrInvalidRequirement.
 func (r Requirement) Validate() error {
-	switch {
-	case strings.TrimSpace(r.Key.SiteCode) == "", strings.TrimSpace(r.Key.ShiftId) == "", strings.TrimSpace(string(r.Key.PathId)) == "":
+	// An if chain rather than a switch: the mutation gate reads coverage per
+	// block and Go's cover profile has no block for a `case` line, so a
+	// switch would leave every rule here reported as never executed.
+	site := strings.TrimSpace(r.Key.SiteCode)
+	shift := strings.TrimSpace(r.Key.ShiftId)
+	path := strings.TrimSpace(string(r.Key.PathId))
+	if site == "" || shift == "" || path == "" {
 		return fmt.Errorf("%w: site, shift and path are required", ErrInvalidRequirement)
-	case r.PlannedHeads < 0:
+	}
+	if r.PlannedHeads < 0 {
 		return fmt.Errorf("%w: planned heads %d is negative", ErrInvalidRequirement, r.PlannedHeads)
-	case r.Version < 1:
+	}
+	if r.Version < 1 {
 		return fmt.Errorf("%w: version %d is below 1", ErrInvalidRequirement, r.Version)
 	}
 	return nil

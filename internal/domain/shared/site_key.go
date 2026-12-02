@@ -37,16 +37,18 @@ func ParsePathSiteKey(raw string) (string, error) {
 func ResolveSiteKey(siteCode, buildingId string) (string, error) {
 	site := strings.TrimSpace(siteCode)
 	building := strings.TrimSpace(buildingId)
-	switch {
-	case site == "" && building == "":
+	// An if chain rather than a switch: the mutation gate reads coverage per
+	// block and Go's cover profile has no block for a `case` line.
+	if site == "" && building == "" {
 		return "", ErrMissingSiteKey
-	case site == "":
-		return building, nil
-	case building == "" || building == site:
-		return site, nil
-	default:
-		return "", ErrConflictingSiteAndBuilding
 	}
+	if site == "" {
+		return building, nil
+	}
+	if building == "" || building == site {
+		return site, nil
+	}
+	return "", ErrConflictingSiteAndBuilding
 }
 
 // ResolveGapLookup resolves the plan lookup key and the associate scope of a
@@ -63,12 +65,13 @@ func ResolveSiteKey(siteCode, buildingId string) (string, error) {
 func ResolveGapLookup(siteCode, buildingId string) (planKey string, scope SiteCode, err error) {
 	scope = NewSiteCode(siteCode)
 	building := strings.TrimSpace(buildingId)
-	switch {
-	case building == "" && scope.IsUnscoped():
+	// An if chain rather than a switch: the mutation gate reads coverage per
+	// block and Go's cover profile has no block for a `case` line.
+	if building == "" && scope.IsUnscoped() {
 		return "", "", ErrMissingSiteKey
-	case building == "":
-		return string(scope), scope, nil
-	default:
-		return building, scope, nil
 	}
+	if building == "" {
+		return string(scope), scope, nil
+	}
+	return building, scope, nil
 }
