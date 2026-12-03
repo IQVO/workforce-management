@@ -328,7 +328,7 @@ func TestMCP_CallToolRoundTripThroughPostgres(t *testing.T) {
 	if heads.IsError {
 		t.Fatalf("propose_path_heads returned a tool error: %+v", heads)
 	}
-	if ph, ok := plainJSON(heads.StructuredContent.(map[string]any)); !ok || ph["proposedHeads"].(float64) != 4 {
+	if ph, ok := heads.StructuredContent.(map[string]any); !ok || plainJSON(ph)["proposedHeads"].(float64) != 4 {
 		t.Fatalf("expected proposedHeads=4 (ceil(100/30)), got %+v", heads.StructuredContent)
 	}
 
