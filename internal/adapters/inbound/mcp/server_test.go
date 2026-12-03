@@ -116,6 +116,7 @@ func TestServer_ToolsListAndCall(t *testing.T) {
 		t.Fatalf("tool returned error: %+v", res.Content)
 	}
 	sc := res.StructuredContent.(map[string]any)
+	sc = plainJSON(sc) // numbers as float64 (go-sdk 1.9)
 	if sc["plannedHeads"].(float64) != 3 {
 		t.Fatalf("plannedHeads = %v, want 3", sc["plannedHeads"])
 	}
@@ -179,6 +180,7 @@ func TestServer_AssignLaborSucceeds(t *testing.T) {
 		t.Fatalf("assign_labor returned error: %+v", res.Content)
 	}
 	sc := res.StructuredContent.(map[string]any)
+	sc = plainJSON(sc) // numbers as float64 (go-sdk 1.9)
 	if sc["associateId"] != "a1" || sc["pathId"] != "pack" {
 		t.Fatalf("unexpected structured content: %+v", sc)
 	}

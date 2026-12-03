@@ -307,6 +307,7 @@ func TestMCP_CallToolRoundTripThroughPostgres(t *testing.T) {
 		t.Fatalf("get_staffing_gap returned a tool error: %+v", gap)
 	}
 	sc, ok := gap.StructuredContent.(map[string]any)
+	sc = plainJSON(sc) // numbers as float64 (go-sdk 1.9)
 	if !ok {
 		t.Fatalf("get_staffing_gap must return structured content, got %+v", gap.Content)
 	}
@@ -327,7 +328,7 @@ func TestMCP_CallToolRoundTripThroughPostgres(t *testing.T) {
 	if heads.IsError {
 		t.Fatalf("propose_path_heads returned a tool error: %+v", heads)
 	}
-	if ph, ok := heads.StructuredContent.(map[string]any); !ok || ph["proposedHeads"].(float64) != 4 {
+	if ph, ok := plainJSON(heads.StructuredContent.(map[string]any)); !ok || ph["proposedHeads"].(float64) != 4 {
 		t.Fatalf("expected proposedHeads=4 (ceil(100/30)), got %+v", heads.StructuredContent)
 	}
 
