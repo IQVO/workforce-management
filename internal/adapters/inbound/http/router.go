@@ -23,6 +23,11 @@ import (
 // caller does not override it (via OTEL_SERVICE_NAME).
 const DefaultServiceName = "workforce-management"
 
+// healthzPath is the liveness probe route the kubelet polls every few
+// seconds; the observability middleware keeps it out of otelchi spans and
+// the RED histogram so probe traffic never dominates traces or dashboards.
+const healthzPath = "/healthz"
+
 // Handler wires the Workforce Management use cases to chi routes.
 type Handler struct {
 	StartAssociateShift *usecases.StartAssociateShift
@@ -108,15 +113,27 @@ func NewRouter(h *Handler, logger *slog.Logger, serviceName string, opts ...Rout
 	// WithChiRoutes makes span names the route pattern
 	// (POST /associates/{id}/assignments) rather than the raw path, keeping
 	// span-name cardinality bounded by the route table.
-	r.Use(otelchi.Middleware(serviceName, otelchi.WithChiRoutes(r)))
-	r.Use(otelchimetric.NewServerRequestDuration(
-		otelchimetric.NewBaseConfig(serviceName),
-	))
+	// Probe endpoints (/healthz) fire every few seconds per pod; excluding them
+	// from otelchi spans and the otelchimetric RED histogram keeps dashboards and
+	// traces free of health-check noise.
+	r.Use(otelchi.Middleware(serviceName, otelchi.WithChiRoutes(r),
+		otelchi.WithFilter(func(r *http.Request) bool { return r.URL.Path != healthzPath })))
+	requestDuration := otelchimetric.NewServerRequestDuration(otelchimetric.NewBaseConfig(serviceName))
+	r.Use(func(next http.Handler) http.Handler {
+		instrumented := requestDuration(next)
+		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			if req.URL.Path == healthzPath {
+				next.ServeHTTP(w, req)
+				return
+			}
+			instrumented.ServeHTTP(w, req)
+		})
+	})
 	r.Use(RequestLogger(logger))
 	r.Use(middleware.Recoverer)
 	r.Use(corsMiddleware())
 
-	r.Get("/healthz", h.healthz)
+	r.Get(healthzPath, h.healthz)
 	r.Get("/readyz", h.handleReadyz)
 
 	// EVERY POST sits behind RequireIdempotencyKey when an IdempotencyPool is
