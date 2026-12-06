@@ -13,3 +13,5 @@ bin/
 
 # Schemathesis cache from `make contract`
 .schemathesis/
+__pycache__/
+*.pyc

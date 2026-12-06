@@ -38,7 +38,7 @@ func TestNewConsumerForTopic_TwoInstancesInARow_BothReplayFully(t *testing.T) {
 	topic := fmt.Sprintf("workforce-kafkacatalog-itest-%d", time.Now().UnixNano())
 	createTopicAndWaitForLeader(t, ctx, brokers, topic)
 
-	writer := &kafkago.Writer{Addr: kafkago.TCP(brokers...), Topic: topic}
+	writer := &kafkago.Writer{RequiredAcks: kafkago.RequireOne, Addr: kafkago.TCP(brokers...), Topic: topic}
 	defer func() { _ = writer.Close() }()
 	// A retired flat-envelope message first (must be skipped, never parsed,
 	// never wedge readiness), then the real CloudEvents 1.0 event.

@@ -42,7 +42,7 @@ func TestNewConsumerForTopic_ReplaysTaskPerformanceRecordedAndComputesMean(t *te
 	topic := fmt.Sprintf("workforce-laborperformancecache-itest-%d", time.Now().UnixNano())
 	createTopicAndWaitForLeader(t, ctx, brokers, topic)
 
-	writer := &kafkago.Writer{Addr: kafkago.TCP(brokers...), Topic: topic}
+	writer := &kafkago.Writer{RequiredAcks: kafkago.RequireOne, Addr: kafkago.TCP(brokers...), Topic: topic}
 	defer func() { _ = writer.Close() }()
 
 	// Two TaskPerformanceRecorded events for PICK (mean of 40 and 60 is
@@ -140,7 +140,7 @@ func TestNewConsumerForTopic_TwoInstancesInARow_BothReplayFully(t *testing.T) {
 	topic := fmt.Sprintf("workforce-laborperformancecache-itest2-%d", time.Now().UnixNano())
 	createTopicAndWaitForLeader(t, ctx, brokers, topic)
 
-	writer := &kafkago.Writer{Addr: kafkago.TCP(brokers...), Topic: topic}
+	writer := &kafkago.Writer{RequiredAcks: kafkago.RequireOne, Addr: kafkago.TCP(brokers...), Topic: topic}
 	defer func() { _ = writer.Close() }()
 	if err := writer.WriteMessages(ctx, kafkago.Message{
 		Value: []byte(`{"specversion":"1.0","id":"evt-1","source":"/warehouse/labor-performance","type":"com.warehouse.wes.labor-performance.performance.TaskPerformanceRecorded","subject":"task-1","datacontenttype":"application/json","dataschema":"urn:warehouse:labor-performance:events:TaskPerformanceRecorded:v1","time":"2026-09-05T09:30:00Z","data":{"task_id":"task-1","associate_id":"assoc-1","task_type":"PACK","efficiency_pct":80.0,"actual_seconds":25,"completed_at":"2026-09-05T09:30:00Z"}}`),

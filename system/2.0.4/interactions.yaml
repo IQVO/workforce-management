@@ -1,0 +1,290 @@
+# workforce-management 2.0.4 (v2.0.4, 9ee15f3) - System Assets & Interaction Standard v0.4
+# Interactions of workforce-management (STANDARD.md Part B): every call this
+# context MAKES (technology + operation + business) and every event it
+# consumes (subscriptions).
+#
+# Outbound calls: two REST edges, both to fulfillment-execution / labor-performance
+# (see the rest interactions). Events published go through the transactional
+# outbox (ADR-0016) to warehouse.workforce.events (ShiftPlanCommitted only) and
+# warehouse.workforce.analytics (every domain event).
+apiVersion: warehouse/interactions/v1
+application: application.yaml
+
+interactions:
+  # --- StartAssociateShift
+  - id: start-associate-shift-publish-associate-shift-started-analytics
+    technology: event.publish
+    operation:
+      asset: workforce-management/asyncapi
+      id: consumeWorkforceAnalytics
+      effect: write
+      event: { channel: warehouse.workforce.analytics, type: com.warehouse.wes.workforce-management.associate.AssociateShiftStarted }
+    business:
+      capability: workforce.associate-roster
+      process: associate-shift-start
+      useCase: StartAssociateShift
+      triggers:
+        - { kind: api, via: rest, ref: startAssociateShift, actor: "human:shift-supervisor" }
+      purpose: Analytics copy of AssociateShiftStarted for the analytics projector (reports read model and data platform).
+      criticality: best-effort
+      onFailure: outbox-retry
+
+  # --- CertifyAssociate
+  - id: certify-associate-publish-associate-certified-analytics
+    technology: event.publish
+    operation:
+      asset: workforce-management/asyncapi
+      id: consumeWorkforceAnalytics
+      effect: write
+      event: { channel: warehouse.workforce.analytics, type: com.warehouse.wes.workforce-management.associate.AssociateCertified }
+    business:
+      capability: workforce.associate-roster
+      process: associate-certification
+      useCase: CertifyAssociate
+      triggers:
+        - { kind: api, via: rest, ref: certifyAssociate, actor: "human:shift-supervisor" }
+      purpose: Analytics copy of AssociateCertified for the analytics projector (reports read model and data platform).
+      criticality: best-effort
+      onFailure: outbox-retry
+
+  # --- StartBreak
+  - id: start-break-publish-associate-break-started-analytics
+    technology: event.publish
+    operation:
+      asset: workforce-management/asyncapi
+      id: consumeWorkforceAnalytics
+      effect: write
+      event: { channel: warehouse.workforce.analytics, type: com.warehouse.wes.workforce-management.associate.AssociateBreakStarted }
+    business:
+      capability: workforce.associate-roster
+      process: associate-break
+      useCase: StartBreak
+      triggers:
+        - { kind: api, via: rest, ref: startAssociateBreak, actor: "human:shift-supervisor" }
+      purpose: Analytics copy of AssociateBreakStarted for the analytics projector (reports read model and data platform).
+      criticality: best-effort
+      onFailure: outbox-retry
+
+  # --- EndBreak
+  - id: end-break-publish-associate-break-ended-analytics
+    technology: event.publish
+    operation:
+      asset: workforce-management/asyncapi
+      id: consumeWorkforceAnalytics
+      effect: write
+      event: { channel: warehouse.workforce.analytics, type: com.warehouse.wes.workforce-management.associate.AssociateBreakEnded }
+    business:
+      capability: workforce.associate-roster
+      process: associate-break
+      useCase: EndBreak
+      triggers:
+        - { kind: api, via: rest, ref: endAssociateBreak, actor: "human:shift-supervisor" }
+      purpose: Analytics copy of AssociateBreakEnded for the analytics projector (reports read model and data platform).
+      criticality: best-effort
+      onFailure: outbox-retry
+
+  # --- EndAssociateShift
+  - id: end-associate-shift-publish-associate-shift-ended-analytics
+    technology: event.publish
+    operation:
+      asset: workforce-management/asyncapi
+      id: consumeWorkforceAnalytics
+      effect: write
+      event: { channel: warehouse.workforce.analytics, type: com.warehouse.wes.workforce-management.associate.AssociateShiftEnded }
+    business:
+      capability: workforce.associate-roster
+      process: associate-shift-end
+      useCase: EndAssociateShift
+      triggers:
+        - { kind: api, via: rest, ref: endAssociateShift, actor: "human:shift-supervisor" }
+      purpose: Analytics copy of AssociateShiftEnded for the analytics projector (reports read model and data platform).
+      criticality: best-effort
+      onFailure: outbox-retry
+
+  # --- ProposePathPlan
+  - id: propose-path-plan-publish-shift-plan-proposed-analytics
+    technology: event.publish
+    operation:
+      asset: workforce-management/asyncapi
+      id: consumeWorkforceAnalytics
+      effect: write
+      event: { channel: warehouse.workforce.analytics, type: com.warehouse.wes.workforce-management.shiftplan.ShiftPlanProposed }
+    business:
+      capability: workforce.shift-planning
+      process: shift-plan-proposal
+      useCase: ProposePathPlan
+      triggers:
+        - { kind: api, via: rest, ref: proposePathPlan, actor: "human:labor-planner" }
+        - { kind: api, via: mcp, ref: propose_path_heads, actor: "agent:mcp-client" }
+        - { kind: api, via: a2a, ref: staffing_status, actor: "agent:a2a-client" }
+      purpose: Analytics copy of ShiftPlanProposed for the analytics projector (reports read model and data platform).
+      criticality: best-effort
+      onFailure: outbox-retry
+
+  # --- CommitShiftPlan
+  - id: commit-shift-plan-publish-shift-plan-committed
+    technology: event.publish
+    operation:
+      asset: workforce-management/asyncapi
+      id: consumeWorkforceEvents
+      effect: write
+      event: { channel: warehouse.workforce.events, type: com.warehouse.wes.workforce-management.shiftplan.ShiftPlanCommitted }
+    business:
+      capability: workforce.shift-planning
+      process: shift-plan-commitment
+      useCase: CommitShiftPlan
+      triggers:
+        - { kind: api, via: rest, ref: commitShiftPlan, actor: "human:labor-planner" }
+      purpose: Announce the headcount split a human committed for a Site shift, one message per PathPlan line, so work planning can size paths.
+      criticality: best-effort
+      onFailure: outbox-retry
+  - id: commit-shift-plan-publish-shift-plan-committed-analytics
+    technology: event.publish
+    operation:
+      asset: workforce-management/asyncapi
+      id: consumeWorkforceAnalytics
+      effect: write
+      event: { channel: warehouse.workforce.analytics, type: com.warehouse.wes.workforce-management.shiftplan.ShiftPlanCommitted }
+    business:
+      capability: workforce.shift-planning
+      process: shift-plan-commitment
+      useCase: CommitShiftPlan
+      triggers:
+        - { kind: api, via: rest, ref: commitShiftPlan, actor: "human:labor-planner" }
+      purpose: Analytics copy of ShiftPlanCommitted, one message per PathPlan line, for the analytics projector (reports read model and data platform).
+      criticality: best-effort
+      onFailure: outbox-retry
+
+  # --- AssignLabor
+  - id: assign-labor-publish-labor-assigned-analytics
+    technology: event.publish
+    operation:
+      asset: workforce-management/asyncapi
+      id: consumeWorkforceAnalytics
+      effect: write
+      event: { channel: warehouse.workforce.analytics, type: com.warehouse.wes.workforce-management.assignment.LaborAssigned }
+    business:
+      capability: workforce.labor-assignment
+      process: labor-assignment
+      useCase: AssignLabor
+      triggers:
+        - { kind: api, via: rest, ref: assignLabor, actor: "human:shift-supervisor" }
+        - { kind: api, via: mcp, ref: assign_labor, actor: "agent:mcp-client" }
+        - { kind: api, via: a2a, ref: assign_labor, actor: "agent:a2a-client" }
+      purpose: Analytics copy of LaborAssigned for the analytics projector (reports read model and data platform).
+      criticality: best-effort
+      onFailure: outbox-retry
+  - id: assign-labor-publish-labor-reassigned-analytics
+    technology: event.publish
+    operation:
+      asset: workforce-management/asyncapi
+      id: consumeWorkforceAnalytics
+      effect: write
+      event: { channel: warehouse.workforce.analytics, type: com.warehouse.wes.workforce-management.assignment.LaborReassigned }
+    business:
+      capability: workforce.labor-assignment
+      process: labor-assignment
+      useCase: AssignLabor
+      triggers:
+        - { kind: api, via: rest, ref: assignLabor, actor: "human:shift-supervisor" }
+        - { kind: api, via: mcp, ref: assign_labor, actor: "agent:mcp-client" }
+        - { kind: api, via: a2a, ref: assign_labor, actor: "agent:a2a-client" }
+      purpose: Analytics copy of LaborReassigned for the analytics projector (reports read model and data platform).
+      criticality: best-effort
+      onFailure: outbox-retry
+
+  # --- GetStaffingGap
+  - id: get-staffing-gap-publish-path-understaffed-analytics
+    technology: event.publish
+    operation:
+      asset: workforce-management/asyncapi
+      id: consumeWorkforceAnalytics
+      effect: write
+      event: { channel: warehouse.workforce.analytics, type: com.warehouse.wes.workforce-management.shiftplan.PathUnderstaffed }
+    business:
+      capability: workforce.staffing-gap
+      process: staffing-gap-monitoring
+      useCase: GetStaffingGap
+      triggers:
+        - { kind: api, via: rest, ref: getStaffingGap, actor: "human:shift-supervisor" }
+        - { kind: api, via: rest, ref: listStaffingGapsForSiteShift, actor: "human:shift-supervisor" }
+        - { kind: api, via: rest, ref: listStaffingGapsForShift, actor: "human:shift-supervisor" }
+        - { kind: api, via: mcp, ref: get_staffing_gap, actor: "agent:mcp-client" }
+        - { kind: api, via: a2a, ref: staffing_status, actor: "agent:a2a-client" }
+      purpose: Analytics copy of PathUnderstaffed for the analytics projector (reports read model and data platform).
+      criticality: best-effort
+      onFailure: outbox-retry
+
+  # --- outbound REST (fail-loud / fail-open per ADR-0014 / ADR-0012)
+  - id: commit-shift-plan-call-fulfillment-execution-get-installed-capacity
+    technology: rest
+    operation:
+      asset: fulfillment-execution/openapi
+      id: getInstalledCapacity
+      effect: read
+      rest: { method: GET, path: "/capacity/{capability}" }
+    business:
+      capability: workforce.shift-planning
+      process: shift-plan-commitment
+      useCase: CommitShiftPlan
+      triggers:
+        - { kind: api, via: rest, ref: commitShiftPlan, actor: "human:labor-planner" }
+      purpose: Read the live count of stations holding a path's required capability, as the second ceiling on plannedHeads at commit.
+      criticality: blocking
+      onFailure: commit rejected with 503 installed-capacity-unavailable, nothing is saved
+  - id: propose-path-plan-call-labor-performance-get-task-type-performance
+    technology: rest
+    operation:
+      asset: labor-performance/openapi
+      id: getTaskTypePerformance
+      effect: read
+      rest: { method: GET, path: "/task-types/{taskType}/performance" }
+    business:
+      capability: workforce.shift-planning
+      process: shift-plan-proposal
+      useCase: ProposePathPlan
+      triggers:
+        - { kind: api, via: rest, ref: proposePathPlan, actor: "human:labor-planner" }
+      purpose: Read the measured mean task duration of a path's task type when the caller gives no plannedRate (only in LABOR_PERFORMANCE_MODE=http, the REST rollback of the kafka-cache default).
+      criticality: degradable
+      onFailure: falls back to the caller-supplied rate (fail-open, zero rate gives 0 heads)
+
+subscriptions:
+  - id: consume-warehouse-planning-labour-plan-committed
+    operation:
+      asset: warehouse-planning/asyncapi
+      id: receiveWarehousePlanningEvents
+      consumerOperation: consumeWarehousePlanningEvents
+      event: { channel: warehouse.warehouse-planning.events, types: [com.warehouse.wes.warehouse-planning.labourplan.LabourPlanCommitted] }
+    business:
+      capability: workforce.shift-planning
+      process: labour-plan-copy
+      useCases: [RecordLabourRequirement]
+      purpose: Keep the local copy of the published labour plan (planned heads per site, shift and path) that ProposePathPlan reads and the staffing gap shows as requiredHeads.
+  - id: consume-labor-performance-task-performance-recorded
+    operation:
+      asset: labor-performance/asyncapi
+      id: publishLaborIntegrationEvents
+      consumerOperation: consumeLaborPerformanceEvents
+      event: { channel: warehouse.labor-performance.events, types: [com.warehouse.wes.labor-performance.performance.TaskPerformanceRecorded] }
+    business:
+      capability: workforce.shift-planning
+      process: measured-rate-cache
+      projection: MeasuredRateClient
+      purpose: Keep the in-memory measured-rate and idle-share cache current, so ProposePathPlan can size heads on a real rate and trim on observed idle share.
+  - id: consume-process-path-management-process-path-events
+    operation:
+      asset: process-path-management/asyncapi
+      id: publishProcessPathEvents
+      consumerOperation: consumeProcessPathEvents
+      event:
+        channel: warehouse.process-path-management.events
+        types:
+          - com.warehouse.wes.process-path-management.processpath.ProcessPathCreated
+          - com.warehouse.wes.process-path-management.processpath.ProcessPathUpdated
+          - com.warehouse.wes.process-path-management.processpath.ProcessPathDeactivated
+    business:
+      capability: workforce.process-path-catalogue
+      process: process-path-catalogue-sync
+      projection: PathCatalogue
+      purpose: Keep the local process-path catalogue current, so every pathId is validated against the declared paths and their required capabilities.

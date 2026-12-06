@@ -10,6 +10,7 @@ import (
 	"github.com/claudioed/workforce-management/internal/adapters/outbound/postgres"
 	"github.com/claudioed/workforce-management/internal/application/ports"
 	"github.com/claudioed/workforce-management/internal/application/usecases"
+	"github.com/claudioed/workforce-management/internal/composition"
 )
 
 // startLabourPlanConsumer builds and starts the labour-plan consumer of ADR
@@ -30,9 +31,7 @@ func startLabourPlanConsumer(cfg bootConfig, pool *pgxpool.Pool, requirements po
 	consumer := inboundkafka.NewLabourPlanConsumer(cfg.brokers, inboundkafka.LabourPlanTopic, cfg.labourPlanGroup, record, logger)
 	go func() {
 		logger.Info("labour-plan consumer running", "topic", inboundkafka.LabourPlanTopic, "group", cfg.labourPlanGroup)
-		if err := consumer.Run(ctx); err != nil {
-			logger.Error("labour-plan consumer stopped: the labour-plan copy is no longer updated", "error", err)
-		}
+		composition.RunConsumer(ctx, logger, "labour-plan", consumer.Run)
 	}()
 	return consumer, cancel
 }

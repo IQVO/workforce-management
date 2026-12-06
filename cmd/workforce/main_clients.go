@@ -11,6 +11,7 @@ import (
 	"github.com/claudioed/workforce-management/internal/adapters/outbound/laborperformancecache"
 	"github.com/claudioed/workforce-management/internal/adapters/outbound/telemetry"
 	"github.com/claudioed/workforce-management/internal/application/ports"
+	"github.com/claudioed/workforce-management/internal/composition"
 	"github.com/claudioed/workforce-management/internal/resilience"
 )
 
@@ -78,9 +79,7 @@ func newMeasuredRateClients(ctx, rateConsumerCtx context.Context, cfg bootConfig
 	logger.Info("labor-performance measured rate client configured", "mode", "kafka-cache", "topic", laborperformancecache.Topic)
 	go func() {
 		logger.Info("labor-performance measured rate cache consumer running", "topic", laborperformancecache.Topic)
-		if err := kafkaMeasuredRate.Run(rateConsumerCtx); err != nil {
-			logger.Error("labor-performance measured rate cache consumer stopped", "error", err)
-		}
+		composition.RunConsumer(rateConsumerCtx, logger, "labor-performance measured rate cache", kafkaMeasuredRate.Run)
 	}()
 
 	logger.Info("waiting for the labor-performance measured rate cache to replay its initial history before accepting traffic")

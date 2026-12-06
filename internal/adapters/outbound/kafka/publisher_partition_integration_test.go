@@ -54,9 +54,10 @@ func TestPublish_RealKafka_SameShiftPlanLandsOnSamePartition(t *testing.T) {
 	// the 8-partition topic, so the partitioner (not just Encode's Key
 	// field) is exercised end to end.
 	writer := &kafkago.Writer{
-		Addr:     kafkago.TCP(brokers...),
-		Topic:    topic,
-		Balancer: &kafkago.Hash{},
+		RequiredAcks: kafkago.RequireOne,
+		Addr:         kafkago.TCP(brokers...),
+		Topic:        topic,
+		Balancer:     &kafkago.Hash{},
 	}
 	defer func() { _ = writer.Close() }()
 
