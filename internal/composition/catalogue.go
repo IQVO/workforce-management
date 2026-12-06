@@ -55,9 +55,7 @@ func BuildCatalogue(ctx, consumerCtx context.Context, cfg CatalogueConfig, logge
 	logger.Info("process-path catalogue source configured", "source", "kafka", "topic", kafkacatalog.Topic)
 	go func() {
 		logger.Info("process-path catalogue consumer running", "topic", kafkacatalog.Topic)
-		if err := kafkaCatalogue.Run(consumerCtx); err != nil {
-			logger.Error("process-path catalogue consumer stopped", "error", err)
-		}
+		RunConsumer(consumerCtx, logger, "process-path catalogue", kafkaCatalogue.Run)
 	}()
 
 	logger.Info("waiting for the process-path catalogue to replay its initial history before accepting traffic")
