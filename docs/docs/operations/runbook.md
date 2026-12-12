@@ -147,7 +147,7 @@ DSN. The binaries only ever migrate up.
 ## Kafka
 
 One broker cluster for the whole platform (in-cluster Bitnami; external
-access at `localhost:9092` from the kind cluster). Every message is a
+access at `localhost:9092` from the k3s cluster). Every message is a
 CloudEvents 1.0 **structured-mode** event (`internal/adapters/kafka/cloudevents`).
 There is no binary-mode toggle.
 
