@@ -29,7 +29,7 @@ local broker that topic is empty, so every path id is rejected with
 docker compose exec -T kafka sh -c "echo '{\"specversion\":\"1.0\",\"id\":\"seed-pack\",\"source\":\"/warehouse/process-path-management\",\"type\":\"com.warehouse.wes.process-path-management.processpath.ProcessPathCreated\",\"subject\":\"PACK\",\"time\":\"2026-10-19T00:00:00Z\",\"datacontenttype\":\"application/json\",\"data\":{\"path_id\":\"PACK\",\"match_prefix\":\"pack\",\"direct\":true,\"required_capabilities\":[\"pack\"]}}' | kafka-console-producer --bootstrap-server localhost:29092 --topic warehouse.process-path-management.events"
 ```
 
-(Or point `KAFKA_BROKERS` at the kind cluster's broker, where the real
+(Or point `KAFKA_BROKERS` at the k3s cluster's broker, where the real
 catalogue is already published.)
 
 `CommitShiftPlan` also checks every line against the live installed capacity
@@ -46,7 +46,7 @@ export DATABASE_URL="postgres://workforce:workforce@localhost:5432/workforce?ssl
 export KAFKA_BROKERS=localhost:9092
 export LABOUR_PLAN_CONSUMER_GROUP=workforce-management-labour-plans
 export INSTALLED_CAPACITY_MODE=http
-export FULFILLMENT_EXECUTION_BASE_URL=http://localhost:8000/api/fulfillment-execution   # e.g. via the kind cluster's Kong
+export FULFILLMENT_EXECUTION_BASE_URL=http://localhost:8000/api/fulfillment-execution   # e.g. via the k3s cluster's Kong
 go run ./cmd/workforce   # applies migrations, then serves on :8080
 ```
 

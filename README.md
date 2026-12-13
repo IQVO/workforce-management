@@ -208,7 +208,7 @@ integration topic and publisher are left untouched.
 
 ```bash
 # 1. the fleet's shared broker reachable at localhost:9092 (the warehouse-infra
-#    kind cluster exposes it there; so does `docker compose up -d --wait`) and
+#    k3s cluster exposes it there; so does `docker compose up -d --wait`) and
 #    an analytical Postgres database reachable via ANALYTICS_DATABASE_URL.
 
 # 2. OLTP service, fanning events onto the analytics topic:
@@ -457,7 +457,7 @@ the full edge list.
 
 - **Topic**: `warehouse.workforce.events`
 - **Broker**: `KAFKA_BROKERS` (mandatory, no default) — the fleet's one
-  shared broker (in the `warehouse-infra` kind cluster, exposed on the host
+  shared broker (in the `warehouse-infra` k3s cluster, exposed on the host
   at `localhost:9092`); this repo's own `docker-compose.yml` also runs a
   single-node broker for local runs.
 - **Selection**: none. The only publisher is Kafka through the outbox
@@ -506,7 +506,7 @@ the full edge list.
 Smoke test against the shared broker:
 
 ```bash
-# shared broker reachable at localhost:9092 (warehouse-infra kind cluster)
+# shared broker reachable at localhost:9092 (warehouse-infra k3s cluster)
 export DATABASE_URL="postgres://workforce:workforce@localhost:5432/workforce?sslmode=disable"
 export KAFKA_BROKERS=localhost:9092
 export LABOUR_PLAN_CONSUMER_GROUP=workforce-management-labour-plans
@@ -532,7 +532,7 @@ Collector; logs are structured JSON on stdout, correlated to traces by
 — the Collector does Prometheus exposition, so the pod only pushes.
 
 A Collector is expected at `OTEL_EXPORTER_OTLP_ENDPOINT` (default
-`localhost:4317`). In the `warehouse-infra` kind cluster the Helm chart points
+`localhost:4317`). In the `warehouse-infra` k3s cluster the Helm chart points
 this at the in-cluster Collector Service
 (`otel-collector.observability.svc.cluster.local:4317`, see `otel.endpoint` in
 `charts/workforce-management/values.yaml`).
@@ -717,7 +717,7 @@ this service's own REST API and is never part of `make check`.
 cd web && npm install && npm run dev     # http://localhost:5185
 ```
 
-**Deployed to the kind cluster**, it is built into a static bundle and served
+**Deployed to the k3s cluster**, it is built into a static bundle and served
 by its own `nginx-unprivileged` pod:
 
 ```bash

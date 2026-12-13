@@ -26,7 +26,7 @@ two REST edges are selected by an env var. The table below lists every edge in
 
 The Helm chart defaults the installed-capacity edge to `http` against
 fulfillment-execution's in-cluster Service (`config.installedCapacityMode`,
-`config.fulfillmentExecutionBaseUrl`). The `warehouse-infra` kind cluster also
+`config.fulfillmentExecutionBaseUrl`). The `warehouse-infra` k3s cluster also
 sets `INSTALLED_CAPACITY_MODE=http` (through `extraEnv`, which wins over the
 chart ConfigMap), `LABOR_PERFORMANCE_MODE=kafka-cache` and
 `PATH_CATALOGUE_SOURCE=kafka`, all of which the binary accepts. All of these
@@ -125,7 +125,7 @@ Helpers live in one package, `internal/adapters/kafka/cloudevents`
 
 This repo's `docker-compose.yml` runs a Postgres 16 and a single-node Kafka
 (`docker compose up -d --wait`, broker on `localhost:9092`); the fleet's shared
-kind-cluster broker works too.
+k3s-cluster broker works too.
 
 ```bash
 export DATABASE_URL="postgres://workforce:workforce@localhost:5432/workforce?sslmode=disable"
