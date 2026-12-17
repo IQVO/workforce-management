@@ -139,6 +139,8 @@ func isProjectingEventType(eventType string) bool {
 // each to the labor ProjectionStore, exactly once per CloudEvents id despite Kafka's
 // at-least-once delivery.
 type AnalyticsConsumer struct {
+	// Reader, when set, is used as-is (unit tests inject one); nil means Run
+	// builds the real reader, after the topic wait (ADR-0045).
 	Reader     *segmentio.Reader
 	Projection report.ProjectionStore
 	Processed  ports.ProcessedEvents
@@ -151,6 +153,9 @@ type AnalyticsConsumer struct {
 	// dlqPublish itself guards against a nil writer so those tests
 	// keep compiling and passing unchanged.
 	dlqWriter *segmentio.Writer
+
+	lazy lazyReader // builds the real reader after the wait
+	wait topicWait  // ADR-0045: no group join before the topic exists
 }
 
 // NewAnalyticsConsumer constructs an AnalyticsConsumer reading topic from
@@ -159,26 +164,15 @@ type AnalyticsConsumer struct {
 // so the two pipelines track their offsets independently). An empty group is a
 // programming error here: the composition root refuses to boot without it.
 // The dead-letter topic is always derived as topic+analyticsDLQTopicSuffix.
+// Nothing dials Kafka and no group joins here: the reader is built by Run once
+// the topic exists (ADR-0045).
 func NewAnalyticsConsumer(brokers []string, topic, group string, projection report.ProjectionStore, processed ports.ProcessedEvents, logger *slog.Logger) *AnalyticsConsumer {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	reader := segmentio.NewReader(segmentio.ReaderConfig{
-		Brokers: brokers,
-		Topic:   topic,
-		GroupID: group,
-		// Start a brand-new consumer group at the EARLIEST offset. The analytics
-		// projection must see the full history of the topic (it is a replayable
-		// read model, not a live integration reaction), so a fresh projector — or
-		// a backfill into a new group — reads from the beginning rather than
-		// kafka-go's default of the latest offset, which would silently drop
-		// every event produced before the group first committed an offset. Once
-		// the group has committed offsets, those take precedence and this only
-		// affects the first join.
-		StartOffset: segmentio.FirstOffset,
-	})
 	return &AnalyticsConsumer{
-		Reader:     reader,
+		lazy:       lazyReader{brokers: brokers, topic: topic, groupID: group},
+		wait:       newTopicWait(brokers, topic, logger),
 		Projection: projection,
 		Processed:  processed,
 		Logger:     logger,
@@ -210,7 +204,9 @@ func newAnalyticsDLQWriter(brokers []string, topic string) *segmentio.Writer {
 	}
 }
 
-// Run reads and handles messages until ctx is cancelled or the reader returns a
+// Run first waits for the topic to exist (ADR-0045) and only then builds the
+// reader and joins the group; a cancellation during the wait is a clean stop.
+// It reads and handles messages until ctx is cancelled or the reader returns a
 // fatal error. Each fetched message is handled (with retry/DLQ, see
 // handleFetchedMessage) before its offset is committed, so one poison message
 // can never wedge the partition. Only a commit failure or a DLQ publish
@@ -220,8 +216,18 @@ func newAnalyticsDLQWriter(brokers []string, topic string) *segmentio.Writer {
 // offset of that message was not committed, so it is redelivered on the next
 // start and the processed-events dedupe absorbs the replay.
 func (c *AnalyticsConsumer) Run(ctx context.Context) error {
+	if err := c.wait.await(ctx); err != nil {
+		if ctx.Err() != nil {
+			return nil // stopped while waiting for the topic: a clean stop
+		}
+		return err
+	}
+	reader := c.Reader
+	if reader == nil {
+		reader = c.lazy.open()
+	}
 	for {
-		msg, err := c.Reader.FetchMessage(ctx)
+		msg, err := reader.FetchMessage(ctx)
 		if err != nil {
 			if errors.Is(err, context.Canceled) || ctx.Err() != nil {
 				return nil
@@ -237,10 +243,21 @@ func (c *AnalyticsConsumer) Run(ctx context.Context) error {
 	}
 }
 
-// Close releases the underlying Kafka reader and, if configured, the DLQ
-// writer.
+// reader returns the reader in use: the injected one, else the one Run built.
+func (c *AnalyticsConsumer) reader() *segmentio.Reader {
+	if c.Reader != nil {
+		return c.Reader
+	}
+	return c.lazy.get()
+}
+
+// Close releases the underlying Kafka reader (the injected one, or the one
+// Run built; none before Run is a no-op) and, if configured, the DLQ writer.
 func (c *AnalyticsConsumer) Close() error {
-	readerErr := c.Reader.Close()
+	var readerErr error
+	if r := c.reader(); r != nil {
+		readerErr = r.Close()
+	}
 	if c.dlqWriter == nil {
 		return readerErr
 	}
@@ -387,7 +404,7 @@ func (c *AnalyticsConsumer) dlqPublish(ctx context.Context, msg segmentio.Messag
 // commit acknowledges msg so it is never redelivered. Only a commit failure
 // itself aborts Run's loop.
 func (c *AnalyticsConsumer) commit(ctx context.Context, msg segmentio.Message) error {
-	return c.Reader.CommitMessages(ctx, msg)
+	return c.reader().CommitMessages(ctx, msg)
 }
 
 // startConsumeSpan extracts the producer's trace context from msg's headers

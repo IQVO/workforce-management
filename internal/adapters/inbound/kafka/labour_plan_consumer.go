@@ -86,24 +86,27 @@ type labourPlanMessage struct {
 // repo's convention for its durable consumers (the analytics projector), since
 // a skipped requirement would silently leave the copy stale.
 type LabourPlanConsumer struct {
+	// reader, when set, is used as-is (unit tests inject one); nil means Run
+	// builds the real reader, after the topic wait (ADR-0045).
 	reader labourPlanReader
 	dlq    labourPlanDLQ
 	record *usecases.RecordLabourRequirement
 	logger *slog.Logger
+
+	lazy lazyReader // builds the real reader after the wait
+	wait topicWait  // ADR-0045: no group join before the topic exists
 }
 
 // NewLabourPlanConsumer reads topic from brokers under group, starting a new
 // group at the earliest offset so a fresh copy sees the whole history. An
 // empty group is a programming error: the composition root refuses to boot
-// without LABOUR_PLAN_CONSUMER_GROUP.
+// without LABOUR_PLAN_CONSUMER_GROUP. Nothing dials Kafka and no group joins
+// here: the reader is built by Run once the topic exists (ADR-0045).
 func NewLabourPlanConsumer(brokers []string, topic, group string, record *usecases.RecordLabourRequirement, logger *slog.Logger) *LabourPlanConsumer {
-	reader := segmentio.NewReader(segmentio.ReaderConfig{
-		Brokers:     brokers,
-		Topic:       topic,
-		GroupID:     group,
-		StartOffset: segmentio.FirstOffset,
-	})
-	return newLabourPlanConsumer(reader, newLabourPlanDLQWriter(brokers, topic+LabourPlanDLQTopicSuffix), record, logger)
+	c := newLabourPlanConsumer(nil, newLabourPlanDLQWriter(brokers, topic+LabourPlanDLQTopicSuffix), record, logger)
+	c.lazy = lazyReader{brokers: brokers, topic: topic, groupID: group}
+	c.wait = newTopicWait(brokers, topic, c.logger)
+	return c
 }
 
 func newLabourPlanConsumer(reader labourPlanReader, dlq labourPlanDLQ, record *usecases.RecordLabourRequirement, logger *slog.Logger) *LabourPlanConsumer {
@@ -126,12 +129,23 @@ func newLabourPlanDLQWriter(brokers []string, topic string) *segmentio.Writer {
 	}
 }
 
-// Run consumes until ctx is cancelled (a clean stop, nil) or a commit or
-// dead-letter write fails. A message interrupted by cancellation is left
-// uncommitted and redelivered on the next start.
+// Run first waits for the topic to exist (ADR-0045) and only then builds the
+// reader and joins the group. It consumes until ctx is cancelled (a clean stop,
+// nil, also while still waiting) or a commit or dead-letter write fails. A
+// message interrupted by cancellation is left uncommitted and redelivered on
+// the next start.
 func (c *LabourPlanConsumer) Run(ctx context.Context) error {
+	if err := c.wait.await(ctx); err != nil {
+		if ctx.Err() != nil {
+			return nil // stopped while waiting for the topic: a clean stop
+		}
+		return err
+	}
+	if c.reader == nil {
+		c.lazy.open()
+	}
 	for {
-		msg, err := c.reader.FetchMessage(ctx)
+		msg, err := c.current().FetchMessage(ctx)
 		if err != nil {
 			if errors.Is(err, context.Canceled) || ctx.Err() != nil {
 				return nil
@@ -147,9 +161,25 @@ func (c *LabourPlanConsumer) Run(ctx context.Context) error {
 	}
 }
 
-// Close releases the reader and the dead-letter writer.
+// current returns the reader in use: the injected one, else the one Run
+// built. Only call it after Run opened the reader.
+func (c *LabourPlanConsumer) current() labourPlanReader {
+	if c.reader != nil {
+		return c.reader
+	}
+	return c.lazy.get()
+}
+
+// Close releases the reader (the injected one, or the one Run built; none
+// before Run is a no-op) and the dead-letter writer.
 func (c *LabourPlanConsumer) Close() error {
-	return errors.Join(c.reader.Close(), c.dlq.Close())
+	var readerErr error
+	if c.reader != nil {
+		readerErr = c.reader.Close()
+	} else {
+		readerErr = c.lazy.close()
+	}
+	return errors.Join(readerErr, c.dlq.Close())
 }
 
 // handleFetched decodes msg once, ignores every other type, applies a
@@ -166,7 +196,7 @@ func (c *LabourPlanConsumer) handleFetched(ctx context.Context, msg segmentio.Me
 		return c.deadLetterLabourPlan(ctx, span, msg, err)
 	}
 	if !m.relevant {
-		return c.reader.CommitMessages(ctx, msg)
+		return c.current().CommitMessages(ctx, msg)
 	}
 	applied, err := c.recordWithRetry(ctx, m)
 	if err != nil {
@@ -177,7 +207,7 @@ func (c *LabourPlanConsumer) handleFetched(ctx context.Context, msg segmentio.Me
 	}
 	c.logger.DebugContext(ctx, "labour plan: message handled", "event_id", sanitizeLog(m.id), "applied", applied,
 		"site_code", sanitizeLog(m.req.Key.SiteCode), "shift_id", sanitizeLog(m.req.Key.ShiftId), "path_id", sanitizeLog(string(m.req.Key.PathId)), "version", m.req.Version)
-	return c.reader.CommitMessages(ctx, msg)
+	return c.current().CommitMessages(ctx, msg)
 }
 
 // recordWithRetry runs the claim + upsert unit of work up to
@@ -213,7 +243,7 @@ func (c *LabourPlanConsumer) deadLetterLabourPlan(ctx context.Context, span trac
 	if err := c.dlq.WriteMessages(ctx, segmentio.Message{Key: msg.Key, Value: msg.Value, Headers: headers}); err != nil {
 		return fmt.Errorf("labour plan: publish to dead-letter topic: %w", err)
 	}
-	return c.reader.CommitMessages(ctx, msg)
+	return c.current().CommitMessages(ctx, msg)
 }
 
 // decodeLabourPlan decodes raw as a CloudEvents 1.0 event. Any other type is
