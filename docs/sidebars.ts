@@ -175,6 +175,7 @@ const sidebars: SidebarsConfig = {
         'adr/0041-agent-authority-levels-and-attributable-assignments',
         'adr/0042-idempotency-key-wire-pattern',
         'adr/0043-propose-heads-from-the-published-labour-plan',
+        'adr/0045-group-consumers-wait-for-their-topics-before-joining',
       ],
     },
   ],
