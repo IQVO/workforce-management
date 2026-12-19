@@ -79,7 +79,9 @@ published-language file (`warehouse-infra/config/process-paths/*.yaml`).
 
 ## Kafka integration events + transactional outbox (ADR-0004, ADR-0016)
 
-This service publishes `ShiftPlanCommitted` to the shared warehouse-systems
+This service publishes `ShiftPlanCommitted` (and, ADR 0046, the attendance
+events `AssociateShiftStarted` / `AssociateShiftEnded`, one message each keyed
+by the associate id with an optional `site_code`) to the shared warehouse-systems
 Kafka broker; `wes-work-planning` projects it into its own
 `LaborPlanObserved` read model, keyed by `path_id`, and `warehouse-planning`'s
 labor-capacity consumer (group `warehouse-planning-labor-capacity`) registers
@@ -157,8 +159,9 @@ WARN-and-skip (catalogue / labor-performance caches) any message that fails Clou
 
 The **full CloudEvents domain-event catalog** (all ten events, reverse-DNS
 `type` naming `com.warehouse.wes.workforce-management.<entity>.<EventName>`)
-lives in `apis/asyncapi.yaml`. Only `ShiftPlanCommitted` is on the integration
-topic; all ten are on the analytics topic. Keep `apis/asyncapi.yaml` and
+lives in `apis/asyncapi.yaml`. Only `ShiftPlanCommitted` and the two attendance
+events `AssociateShiftStarted` / `AssociateShiftEnded` (ADR 0046) are on the
+integration topic; all ten are on the analytics topic. Keep `apis/asyncapi.yaml` and
 `docs/docs/ecosystem/integration.md` (the narrative counterpart) in sync when
 the publication set changes.
 

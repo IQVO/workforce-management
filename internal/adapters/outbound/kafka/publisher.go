@@ -1,7 +1,8 @@
 // Package kafka provides a Kafka-backed ports.EventPublisher implementation.
 // It publishes to the shared cross-service broker described in
-// INTEGRATION.md: one ShiftPlanCommitted CloudEvent per PathPlan line, on topic
-// warehouse.workforce.events (ADR-0026).
+// INTEGRATION.md, on topic warehouse.workforce.events (ADR-0026): one
+// ShiftPlanCommitted CloudEvent per PathPlan line, and one message each for
+// AssociateShiftStarted and AssociateShiftEnded (ADR 0046).
 package kafka
 
 import (
@@ -27,9 +28,20 @@ const Topic = "warehouse.workforce.events"
 // tracerName identifies this adapter's instrumentation scope.
 const tracerName = "github.com/claudioed/workforce-management/internal/adapters/outbound/kafka"
 
-// integrationSchemaVersion is the dataschema version of the integration
-// ShiftPlanCommitted payload (urn:warehouse:workforce-management:events:ShiftPlanCommitted:v1).
+// integrationSchemaVersion is the dataschema version of every integration
+// payload (urn:warehouse:workforce-management:events:<EventName>:v1).
 const integrationSchemaVersion = 1
+
+// associateShiftData is the CloudEvents `data` payload of the integration
+// AssociateShiftStarted and AssociateShiftEnded messages (ADR 0046): the
+// attendance facts workforce-scheduling compares with its published schedule.
+// The event time is the clock fact (when the roster entry opened or closed).
+// SiteCode is omitted when the site is unknown (a legacy row), so a consumer
+// must treat absence as "unknown", never as a site.
+type associateShiftData struct {
+	AssociateId string `json:"associate_id"`
+	SiteCode    string `json:"site_code,omitempty"`
+}
 
 // shiftPlanCommittedData is the CloudEvents `data` payload of one
 // ShiftPlanCommitted PathPlan-line message. SiteCode is the canonical name of
@@ -91,14 +103,15 @@ func (p *Publisher) Close() error {
 	return nil
 }
 
-// Encode fans ShiftPlanCommitted events out into one wire-ready CloudEvents
+// Encode turns AssociateShiftStarted and AssociateShiftEnded into one message
+// each (encodeAttendance, ADR 0046) and fans ShiftPlanCommitted events out into one wire-ready CloudEvents
 // 1.0 structured-mode message per PathPlan line (ADR-0026). Every line message
 // gets its OWN freshly minted CloudEvents `id` (minted here, once, so the
 // outbox persists and later republishes the exact same id), `type`
 // com.warehouse.wes.workforce-management.shiftplan.ShiftPlanCommitted, and
 // `subject` = the ShiftPlan aggregate id "<buildingId>/<shiftId>" — the same
-// value as the Kafka key; the line's path_id stays in `data`. Other event types are ignored: this round only publishes
-// ShiftPlanCommitted, per INTEGRATION.md. Every message is keyed with
+// value as the Kafka key; the line's path_id stays in `data`. Every other event type is ignored: the integration topic carries
+// ShiftPlanCommitted and the two attendance events only. Every message is keyed with
 // shiftPlanKey(buildingId, shiftId) — the ShiftPlan aggregate's identity
 // (ShiftPlan is keyed by building + shift, see internal/domain/shiftplan) —
 // so every PathPlan-line message for the same commit, and every subsequent
@@ -115,6 +128,14 @@ func (p *Publisher) Encode(ctx context.Context, events ...shared.DomainEvent) ([
 	var out []Encoded
 	propagator := otel.GetTextMapPropagator()
 	for _, e := range events {
+		enc, attendance, err := p.encodeAttendance(ctx, e, propagator)
+		if err != nil {
+			return nil, err
+		}
+		if attendance {
+			out = append(out, enc)
+			continue
+		}
 		committed, ok := e.(shared.ShiftPlanCommitted)
 		if !ok {
 			continue
@@ -158,6 +179,50 @@ func (p *Publisher) Encode(ctx context.Context, events ...shared.DomainEvent) ([
 		}
 	}
 	return out, nil
+}
+
+// encodeAttendance encodes AssociateShiftStarted and AssociateShiftEnded as one
+// integration message each (ADR 0046). Key and CloudEvents subject are the
+// associate id, the same value the analytics topic uses, so one associate's
+// attendance is ordered on one partition. The bool is false for any other event.
+func (p *Publisher) encodeAttendance(ctx context.Context, e shared.DomainEvent, propagator propagation.TextMapPropagator) (Encoded, bool, error) {
+	var (
+		id         shared.AssociateId
+		site       shared.SiteCode
+		typ        string
+		occurredAt = e.OccurredAt()
+	)
+	switch ev := e.(type) {
+	case shared.AssociateShiftStarted:
+		id, site, typ = ev.AssociateId, ev.SiteCode, cloudevents.TypeAssociateShiftStarted
+	case shared.AssociateShiftEnded:
+		id, site, typ = ev.AssociateId, ev.SiteCode, cloudevents.TypeAssociateShiftEnded
+	default:
+		return Encoded{}, false, nil
+	}
+	key := []byte(id)
+	b, err := cloudevents.New(cloudevents.Spec{
+		ID:        p.newID(),
+		Entity:    cloudevents.EntityAssociate,
+		EventName: e.EventName(),
+		Subject:   string(key),
+		Time:      occurredAt,
+		Stream:    cloudevents.StreamEvents,
+		Version:   integrationSchemaVersion,
+		Data:      associateShiftData{AssociateId: string(id), SiteCode: string(site)},
+	})
+	if err != nil {
+		return Encoded{}, false, fmt.Errorf("kafka publisher: encode cloudevent: %w", err)
+	}
+	enc := Encoded{
+		Topic:     Topic,
+		EventType: typ,
+		Key:       key,
+		Value:     b,
+		Headers:   []segmentio.Header{cloudevents.ContentTypeHeader()},
+	}
+	propagator.Inject(ctx, propagation.TextMapCarrier(headerCarrier{headers: &enc.Headers}))
+	return enc, true, nil
 }
 
 // Publish encodes events (see Encode) and writes the result to Topic in one

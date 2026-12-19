@@ -37,7 +37,8 @@ const analyticsSchemaVersion = 1
 // AnalyticsPublisher publishes every workforce-management domain event onto
 // AnalyticsTopic as a CloudEvents 1.0 structured-mode event (ADR-0026). It satisfies ports.EventPublisher and
 // is a SEPARATE adapter from Publisher: the integration publisher (publisher.go)
-// forwards only ShiftPlanCommitted and is left untouched.
+// forwards ShiftPlanCommitted and the two attendance events (ADR 0046) and is
+// left untouched.
 //
 // The message key is the aggregate id — AssociateId for associate-scoped events
 // and PathId for path-scoped events — so per-aggregate ordering is preserved on

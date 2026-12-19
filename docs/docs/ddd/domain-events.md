@@ -102,7 +102,7 @@ flowchart LR
   PORT --> LOG["log publisher<br/>(default, EVENT_PUBLISHER=log)"]
   PORT --> KAFKA["outbox_events + relay<br/>(EVENT_PUBLISHER=kafka)"]
 
-  KAFKA -->|"ShiftPlanCommitted only,<br/>fanned out per PathPlan line"| TOPIC["warehouse.workforce.events"]
+  KAFKA -->|"ShiftPlanCommitted (fanned out per PathPlan line),<br/>AssociateShiftStarted, AssociateShiftEnded"| TOPIC["warehouse.workforce.events"]
   KAFKA -->|"all ten"| ATOPIC["warehouse.workforce.analytics"]
   TOPIC --> WP["wes-work-planning<br/>LaborPlanObserved read model"]
   TOPIC --> PL["warehouse-planning<br/>labor-capacity consumer"]

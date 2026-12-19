@@ -81,7 +81,7 @@ func NewAssociateShiftAtSite(associateId shared.AssociateId, certifications []sh
 		siteCode:       siteCode,
 		version:        1,
 	}
-	a.record(shared.NewAssociateShiftStarted(at, associateId, certifications))
+	a.record(shared.NewAssociateShiftStarted(at, associateId, certifications).AtSite(siteCode))
 	return a
 }
 
@@ -236,7 +236,7 @@ func (a *AssociateShift) EndShift(at time.Time) {
 		return
 	}
 	a.ended = true
-	a.record(shared.NewAssociateShiftEnded(at, a.associateId))
+	a.record(shared.NewAssociateShiftEnded(at, a.associateId).AtSite(a.siteCode))
 }
 
 func (a *AssociateShift) record(e shared.DomainEvent) {

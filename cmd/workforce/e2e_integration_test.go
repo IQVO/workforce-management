@@ -549,16 +549,28 @@ func phaseRows(t *testing.T, db pgView) {
 	waitFor(t, 60*time.Second, "the relay to publish every outbox row", func() bool {
 		return db.count(`SELECT count(*) FROM outbox_events WHERE published_at IS NULL`) == 0
 	})
-	if n := db.count(`SELECT count(*) FROM outbox_events WHERE topic = $1`, topicEvents); n != 1 {
-		t.Fatalf("outbox rows for %s = %d, want 1 (one ShiftPlanCommitted line)", topicEvents, n)
+	// ADR 0046: the integration topic carries the plan line and assoc-1's shift start.
+	if n := db.count(`SELECT count(*) FROM outbox_events WHERE topic = $1`, topicEvents); n != 2 {
+		t.Fatalf("outbox rows for %s = %d, want 2 (one ShiftPlanCommitted line and assoc-1's AssociateShiftStarted)", topicEvents, n)
 	}
 }
 
 // Phase 5: the CloudEvents on both output topics, byte-exact envelope.
 func phaseTopics(t *testing.T, db pgView, brokers []string) {
 	t.Helper()
-	ev := consume(t, brokers, topicEvents, 1)
-	e := assertEnvelope(t, ev[0], "shiftplan", "ShiftPlanCommitted", "events", "WH1/shift-1", "WH1/shift-1")
+	ev := consume(t, brokers, topicEvents, 2)
+	byName := map[string]kafkago.Message{}
+	for _, m := range ev {
+		byName[eventNames(t, []kafkago.Message{m})[0]] = m
+	}
+	if len(byName) != 2 {
+		t.Fatalf("integration topic carries %v, want one ShiftPlanCommitted and one AssociateShiftStarted", eventNames(t, ev))
+	}
+	started := assertEnvelope(t, byName["AssociateShiftStarted"], "associate", "AssociateShiftStarted", "events", "assoc-1", "assoc-1")
+	if string(started.Data) != `{"associate_id":"assoc-1","site_code":"WH1"}` {
+		t.Fatalf("integration AssociateShiftStarted data = %s, want associate_id and site_code only", started.Data)
+	}
+	e := assertEnvelope(t, byName["ShiftPlanCommitted"], "shiftplan", "ShiftPlanCommitted", "events", "WH1/shift-1", "WH1/shift-1")
 	var line struct {
 		SiteCode     string  `json:"site_code"`
 		BuildingID   string  `json:"building_id"`
@@ -573,8 +585,10 @@ func phaseTopics(t *testing.T, db pgView, brokers []string) {
 		t.Fatalf("ShiftPlanCommitted data = %+v (%v)", line, err)
 	}
 
-	total := db.count(`SELECT count(*) FROM outbox_events`)
-	assertAnalyticsTopic(t, consume(t, brokers, topicAnalytics, total-1))
+	// Every outbox row but the two integration ones (the plan line and assoc-1's
+	// shift start, ADR 0046) is an analytics message.
+	analytics := db.count(`SELECT count(*) FROM outbox_events WHERE topic = $1`, topicAnalytics)
+	assertAnalyticsTopic(t, consume(t, brokers, topicAnalytics, analytics))
 }
 
 // assertAnalyticsTopic checks the analytics stream: the first write ever is
@@ -629,7 +643,7 @@ func phaseReplay(t *testing.T, s *service, db pgView, brokers []string, assignKe
 	if n := db.count(`SELECT count(*) FROM outbox_events`); n != before {
 		t.Fatalf("outbox rows after the replay = %d, want still %d", n, before)
 	}
-	noMoreMessages(t, brokers, topicEvents, 1)
+	noMoreMessages(t, brokers, topicEvents, 2)
 }
 
 // Phase 7: restart the real entry point in-process on the same database and
@@ -650,9 +664,9 @@ func phaseRestart(t *testing.T, e env, s *service, db pgView, brokers []string) 
 	})
 	// The restart itself writes nothing: only the staffing-gap read (it
 	// publishes PathUnderstaffed, as before the restart) and assoc-2's shift
-	// start add rows.
-	if n := db.count(`SELECT count(*) FROM outbox_events`); n != before+2 {
-		t.Fatalf("outbox rows after the restart = %d, want %d (a PathUnderstaffed and assoc-2's AssociateShiftStarted); rows: %s", n, before+2, db.outboxSummary())
+	// start (one row per topic, ADR 0046) add rows.
+	if n := db.count(`SELECT count(*) FROM outbox_events`); n != before+3 {
+		t.Fatalf("outbox rows after the restart = %d, want %d (a PathUnderstaffed and assoc-2's AssociateShiftStarted on both topics); rows: %s", n, before+3, db.outboxSummary())
 	}
 	// Every outbox row reached its topic exactly once: the topic holds as many
 	// messages as the outbox has rows for it, all with distinct ids.

@@ -455,7 +455,10 @@ and, only as the REST rollback, labor-performance's `GET /task-types/{taskType}/
 [docs/docs/ecosystem/integration.md](docs/docs/ecosystem/integration.md) for
 the full edge list.
 
-- **Topic**: `warehouse.workforce.events`
+- **Topic**: `warehouse.workforce.events`: `ShiftPlanCommitted` (one message per
+  `PathPlan` line) and the attendance events `AssociateShiftStarted` /
+  `AssociateShiftEnded` (one message each, key = associate id, `data` =
+  `associate_id` and an optional `site_code`; [ADR 0046](docs/docs/adr/0046-attendance-events-on-the-integration-topic.md))
 - **Broker**: `KAFKA_BROKERS` (mandatory, no default) — the fleet's one
   shared broker (in the `warehouse-infra` k3s cluster, exposed on the host
   at `localhost:9092`); this repo's own `docker-compose.yml` also runs a
@@ -757,7 +760,7 @@ must never select the frontend, analytics or MCP pods.
 
 ## Architecture Decision Records
 
-The ADR index lives at [docs/docs/adr/index.md](docs/docs/adr/index.md) — 41 decisions, from the
+The ADR index lives at [docs/docs/adr/index.md](docs/docs/adr/index.md) — 46 decisions, from the
 hexagonal layout to the CloudEvents-only envelope and the transactional
 outbox.
 
