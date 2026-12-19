@@ -577,7 +577,9 @@ paths:
             break (associate-on-break), their shift has ended
             (associate-shift-ended), closing the prior active assignment
             would push logged hours over the configured max per shift
-            (max-hours-exceeded), or this associate's roster entry or
+            (max-hours-exceeded), the prior assignment's interval is negative
+            because the server clock is behind its start (invalid-hours; it
+            passes once the clock has caught up), or this associate's roster entry or
             active assignment was concurrently modified by another
             request between when it was read and when this write was
             attempted (concurrent-modification, ADR 0021); reload and
@@ -959,7 +961,10 @@ paths:
         "409":
           description: >-
             Conflict — closing the active assignment's hours would exceed
-            the configured max hours per shift (max-hours-exceeded), or
+            the configured max hours per shift (max-hours-exceeded), the
+            assignment's interval is negative because the server clock is
+            behind its start (invalid-hours; it passes once the clock has
+            caught up), or
             this associate's roster entry or active assignment was
             concurrently modified by another request between when it was
             read and when this write was attempted

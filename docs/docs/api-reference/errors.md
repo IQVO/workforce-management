@@ -99,6 +99,7 @@ Base URI: `https://errors.workforce-management.warehouse-systems.dev`
 | `/associate-not-on-break` | Associate is not on break | `associate.ErrNotOnBreak` |
 | `/associate-shift-ended` | Associate shift has already ended | `associate.ErrShiftEnded` |
 | `/max-hours-exceeded` | Max hours per shift exceeded | `associate.ErrMaxHoursExceeded` |
+| `/invalid-hours` | Hours to log must not be negative | `associate.ErrInvalidHours` |
 | `/planned-heads-exceed-installed` | Planned heads exceed installed stations for path | `shiftplan.ErrPlannedHeadsExceedInstalled` |
 | `/exceeds-installed-capacity` | Planned heads exceed the live installed capacity reported by fulfillment-execution | `shiftplan.ErrExceedsInstalledCapacity` |
 | `/planned-hours-exceed-capacity` | Planned hours exceed capacity for planned heads within max hours per shift | `shiftplan.ErrPlannedHoursExceedCapacity` |

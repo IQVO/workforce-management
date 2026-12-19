@@ -142,6 +142,7 @@ invariants below) and the infrastructure-only `SetVersion`.
 | No assignment while on break | `associate.ErrOnBreak` in `CanBeAssigned` |
 | No mutation after the shift ended (certify, breaks, hours, assignment) | `associate.ErrShiftEnded` |
 | Logged hours never exceed `MAX_HOURS_PER_SHIFT` | `associate.ErrMaxHoursExceeded` in `LogHours` |
+| Hours to log are never negative or NaN | `associate.ErrInvalidHours` in `LogHours` |
 | Non-empty identity and certification values | `shared.ErrEmptyAssociateId`, `shared.ErrEmptyCertification` |
 | No lost update between two writers | `ports.ErrConcurrentModification` from the version-guarded `AssociateRepo.Save` (infrastructure, [ADR 0021](../adr/0021-optimistic-concurrency-version-column.md)) |
 
