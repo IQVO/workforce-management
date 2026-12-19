@@ -2,6 +2,7 @@ package associate
 
 import (
 	"errors"
+	"math"
 	"testing"
 	"time"
 
@@ -300,5 +301,37 @@ func TestEndShift_RaisesEventOnceAndBlocksFurtherOps(t *testing.T) {
 	}
 	if err := a.CanBeAssigned(); !errors.Is(err, ErrShiftEnded) {
 		t.Fatalf("expected ErrShiftEnded, got %v", err)
+	}
+}
+
+// Hours only accrue: a negative amount (an interval measured against a clock that went
+// backwards) or NaN is refused with ErrInvalidHours and changes nothing (PBT.md
+// observation, fixed); zero is still accepted.
+func TestLogHours_RefusesNegativeAndNaNHours(t *testing.T) {
+	const maxHours = 8.0
+	a := NewAssociateShift("assoc-1", nil, time.Now())
+	if err := a.LogHours(3, maxHours); err != nil {
+		t.Fatalf("LogHours(3): %v", err)
+	}
+	for _, hours := range []float64{-0.25, -1, -1e300, math.Inf(-1), math.NaN()} {
+		if err := a.LogHours(hours, maxHours); !errors.Is(err, ErrInvalidHours) {
+			t.Errorf("LogHours(%v) = %v, want ErrInvalidHours", hours, err)
+		}
+	}
+	if got := a.HoursLogged(); got != 3 {
+		t.Fatalf("hoursLogged = %v after refused hours, want 3 (unchanged)", got)
+	}
+	if err := a.LogHours(0, maxHours); err != nil {
+		t.Fatalf("LogHours(0) = %v, want nil", err)
+	}
+}
+
+// An ended shift is still reported as ended first, whatever the hours.
+func TestLogHours_EndedShiftWinsOverInvalidHours(t *testing.T) {
+	const maxHours = 8.0
+	a := NewAssociateShift("assoc-1", nil, time.Now())
+	a.EndShift(time.Now())
+	if err := a.LogHours(-1, maxHours); !errors.Is(err, ErrShiftEnded) {
+		t.Fatalf("LogHours(-1) on an ended shift = %v, want ErrShiftEnded", err)
 	}
 }

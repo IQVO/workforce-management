@@ -279,6 +279,7 @@ func problemFromUseCase(err error) *problem {
 		errors.Is(err, associate.ErrOnBreak),
 		errors.Is(err, associate.ErrShiftEnded),
 		errors.Is(err, associate.ErrMaxHoursExceeded),
+		errors.Is(err, associate.ErrInvalidHours),
 		errors.Is(err, assignment.ErrCertificationRequired),
 		errors.Is(err, shiftplan.ErrPlannedHeadsExceedInstalled),
 		errors.Is(err, shiftplan.ErrExceedsInstalledCapacity),

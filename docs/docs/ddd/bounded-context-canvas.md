@@ -231,7 +231,7 @@ Top terms: **ShiftPlan**, **PathPlan**, **AssociateShift**,
 
 - `workforce.labor_assignments` counter (accepted / rejected, by path and
   closed-set reason: `uncertified`, `on_break`, `shift_ended`,
-  `max_hours_exceeded`, `associate_not_found`, `internal_error`) —
+  `max_hours_exceeded`, `invalid_hours`, `associate_not_found`, `internal_error`) —
   `ports.LaborMetrics`, [ADR 0015](../adr/0015-standard-metrics-convention.md).
 - Outbox lag gauge registered by `postgres.RegisterOutboxLagGauge`
   ([ADR 0016](../adr/0016-transactional-outbox.md)).

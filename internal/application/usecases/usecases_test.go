@@ -2222,3 +2222,50 @@ func TestAssignLabor_AttributionDoesNotBypassInvariants(t *testing.T) {
 		t.Fatalf("a rejected call published %+v", rec.got)
 	}
 }
+
+// A clock that went backwards since the assignment started gives a negative interval: closing it
+// logs nothing and is refused with ErrInvalidHours (PBT.md observation, fixed), for both the
+// reassignment and the end of the shift; nothing is saved.
+func TestAssignLabor_NegativeIntervalIsRefused(t *testing.T) {
+	f := newFixtures()
+	setupCertifiedAssociate(t, f, "assoc-1", "pack", "stow")
+	uc := &AssignLabor{Associates: f.associates, Assignments: f.assignments, Events: f.pub, Clock: f.clock, MaxHoursPerShift: 8}
+	if _, err := uc.Execute(context.Background(), "assoc-1", "pack"); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	f.clock.now = f.clock.now.Add(-time.Hour)
+	if _, err := uc.Execute(context.Background(), "assoc-1", "stow"); !errors.Is(err, associate.ErrInvalidHours) {
+		t.Fatalf("reassign against a backwards clock: got %v, want ErrInvalidHours", err)
+	}
+	shift, err := f.associates.FindByID(context.Background(), "assoc-1")
+	if err != nil || shift.HoursLogged() != 0 {
+		t.Fatalf("shift = %v, %v; want 0 hours logged", shift, err)
+	}
+	// Once the clock has caught up the same request passes.
+	f.clock.now = f.clock.now.Add(2 * time.Hour)
+	if _, err := uc.Execute(context.Background(), "assoc-1", "stow"); err != nil {
+		t.Fatalf("after the clock caught up: %v", err)
+	}
+}
+
+func TestEndAssociateShift_NegativeIntervalIsRefused(t *testing.T) {
+	f := newFixtures()
+	setupCertifiedAssociate(t, f, "assoc-1", "pack")
+	assign := &AssignLabor{Associates: f.associates, Assignments: f.assignments, Events: f.pub, Clock: f.clock, MaxHoursPerShift: 8}
+	if _, err := assign.Execute(context.Background(), "assoc-1", "pack"); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	f.clock.now = f.clock.now.Add(-time.Hour)
+	end := &EndAssociateShift{Associates: f.associates, Assignments: f.assignments, Events: f.pub, Clock: f.clock, MaxHoursPerShift: 8}
+	if err := end.Execute(context.Background(), "assoc-1"); !errors.Is(err, associate.ErrInvalidHours) {
+		t.Fatalf("end against a backwards clock: got %v, want ErrInvalidHours", err)
+	}
+	shift, err := f.associates.FindByID(context.Background(), "assoc-1")
+	if err != nil || shift.Ended() {
+		t.Fatalf("shift = %v, %v; want it still open", shift, err)
+	}
+	f.clock.now = f.clock.now.Add(2 * time.Hour)
+	if err := end.Execute(context.Background(), "assoc-1"); err != nil {
+		t.Fatalf("after the clock caught up: %v", err)
+	}
+}

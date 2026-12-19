@@ -229,6 +229,6 @@ type LaborMetrics interface {
 	AssignmentAccepted(ctx context.Context, pathId shared.PathId)
 	// AssignmentRejected records one rejected AssignLabor attempt on pathId;
 	// reason is a closed-set, low-cardinality slug (uncertified, on_break,
-	// shift_ended, max_hours_exceeded, associate_not_found, internal_error).
+	// shift_ended, max_hours_exceeded, invalid_hours, associate_not_found, internal_error).
 	AssignmentRejected(ctx context.Context, pathId shared.PathId, reason string)
 }

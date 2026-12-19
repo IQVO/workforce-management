@@ -143,9 +143,11 @@ func (h *shiftHarness) endBreak(t *rapid.T) {
 // quarter-hour more than that) besides a uniform quarter-hour amount.
 func (h *shiftHarness) drawHours(t *rapid.T, maxHours float64) float64 {
 	left := maxHours - h.m.hours
-	switch rapid.IntRange(0, 4).Draw(t, "hoursKind") {
+	switch rapid.IntRange(0, 5).Draw(t, "hoursKind") {
 	case 0:
 		return 0
+	case 5: // a negative interval: the clock went backwards since the assignment started
+		return -float64(rapid.IntRange(1, 24).Draw(t, "negativeQuarterHours")) / 4
 	case 1:
 		return left
 	case 2:
@@ -158,13 +160,12 @@ func (h *shiftHarness) drawHours(t *rapid.T, maxHours float64) float64 {
 func (h *shiftHarness) logHours(t *rapid.T) {
 	maxHours := rapid.SampledFrom([]float64{propMaxHours, propMaxHours, propMaxHours, 6}).Draw(t, "maxHours")
 	hours := h.drawHours(t, maxHours)
-	if hours < 0 {
-		hours = 0 // negative hours are an Observation in PBT.md, not exercised here
-	}
 	var want error
 	switch {
 	case h.m.ended:
 		want = ErrShiftEnded
+	case hours < 0:
+		want = ErrInvalidHours
 	case h.m.hours+hours > maxHours:
 		want = ErrMaxHoursExceeded
 	}
