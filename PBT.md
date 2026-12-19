@@ -157,3 +157,5 @@ ran and every listed state was reached.
 - `ProposePathPlan` without a labour-plan copy wired answers 500 (`ErrProposeNoLabourPlanCopy`, documented as a wiring defect); `FuzzPostBodies` wires the in-memory copy.
 - The labour-plan consumer validates the requirement twice (in `decodeLabourPlan` and again in the use case, which the retry classifies as permanent): removing the first check is not observable at the consumer level.
 - Idempotency key rule: the kit's generic property was narrowed to the documented ADR 0042 shape (first and last character visible, `^[!-~]([ -~]*[!-~])?$`); the code was not changed.
+
+- cloudevents.Decode tolerates member order and numbers beyond float64 inside `data` (harness-template decision 0003): the SDK failed the envelope, dropped the members after `data` or cut `data` short, so a valid event was rejected as not-a-CloudEvent. `cloudevents_order_test.go` pins it.
