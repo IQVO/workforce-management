@@ -267,20 +267,23 @@ jobs:
       - name: Integration tests
         run: go test -tags=integration ./... -race -count=1
 
-  # Fast, BLOCKING mutation subset: runs on every push/PR so a drop in test
+  # BLOCKING per-package mutation gate: runs on every push/PR so a drop in test
   # quality (tests that execute but stop asserting) is caught immediately.
-  # Subset = ./internal/domain/shiftplan, the ShiftPlan aggregate: measured with
-  # gremlins v0.6.0 it is the richest behavioural core in the domain (10 of the
-  # 23 domain mutants — vs assignment's 7, associate's 3, shared's 3) and it
-  # completes in ~35s. Thresholds/workers/timeout come from .gremlins.yaml, so
-  # this job, the scheduled `mutation` job below and `make mutation` all agree.
-  # The exhaustive run stays in the `mutation` job.
+  # `make mutation` loops gremlins over EVERY ./internal/domain/*/ package, one
+  # package at a time (MUTATION_FAST_PKGS in the Makefile is the single list):
+  # the stateful aggregates (assignment, associate) with their model-based tests
+  # plus shiftplan, labourplan, pathcatalog and shared. Measured with gremlins
+  # v0.6.0: 60 mutants, all killed, ~35s in total (see MUTATION.md).
+  # Thresholds/workers/timeout come from .gremlins.yaml, so this job, the
+  # scheduled `mutation` job below and `make mutation` all agree. The address
+  # space cap turns a runaway loop mutant into a KILLED one instead of
+  # exhausting the runner.
   # ============================================================
-  # CLASSIFICATION: TEST QUALITY (MUTATION TESTING, fast subset)
+  # CLASSIFICATION: TEST QUALITY (MUTATION TESTING, per package)
   # ============================================================
   mutation-fast:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
@@ -288,8 +291,10 @@ jobs:
           go-version-file: go.mod
       - name: Install gremlins
         run: go install github.com/go-gremlins/gremlins/cmd/gremlins@v0.6.0
-      - name: Mutation testing (fast subset — ShiftPlan aggregate)
-        run: gremlins unleash ./internal/domain/shiftplan
+      - name: Mutation testing (every domain package)
+        run: |
+          ulimit -v 4000000
+          make mutation
 
   mutation:
     runs-on: ubuntu-latest

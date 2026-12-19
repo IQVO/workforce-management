@@ -94,6 +94,30 @@ func TestEndActive_ClosesActiveAssignment(t *testing.T) {
 	}
 }
 
+// TestEndActive_ReturnsTheClosedIntervalWithItsEnd is the regression for the
+// wave-2 model test's first counterexample (assign at t0, EndActive at t0):
+// EndActive used to return a copy taken BEFORE closing, so the "closed"
+// interval it returned had End == nil and differed from the entry it had just
+// written to History.
+func TestEndActive_ReturnsTheClosedIntervalWithItsEnd(t *testing.T) {
+	start := time.Date(2026, 1, 1, 8, 0, 0, 0, time.UTC)
+	la := NewLaborAssignment("assoc-1")
+	_ = la.Assign("pick", true, start)
+	end := start.Add(90 * time.Minute)
+	closed, ok := la.EndActive(end)
+	if !ok || closed.End == nil || !closed.End.Equal(end) || !closed.Start.Equal(start) || closed.PathId != "pick" {
+		t.Fatalf("EndActive = (%+v, %v), want the pick interval %v..%v", closed, ok, start, end)
+	}
+	hist := la.History()
+	if len(hist) != 1 || hist[0].End == nil || !hist[0].End.Equal(*closed.End) {
+		t.Fatalf("history %+v does not hold the returned interval", hist)
+	}
+	*closed.End = end.Add(time.Hour)
+	if got := la.History()[0].End; !got.Equal(end) {
+		t.Fatalf("mutating the returned End changed the aggregate's history to %v", got)
+	}
+}
+
 func TestEndActive_NoOpWhenNoneActive(t *testing.T) {
 	la := NewLaborAssignment("assoc-1")
 	_, ok := la.EndActive(time.Now())

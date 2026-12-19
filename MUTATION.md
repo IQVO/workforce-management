@@ -58,3 +58,29 @@ command) surfaced exactly one LIVED mutant:
 
 No other mutants required triage — the re-run reports 0 LIVED, so there is
 nothing further to chase or document as an accepted equivalent mutant.
+
+## Per-package gate on every PR (wave 2, 2026-12-19)
+
+The `mutation-fast` CI job now runs `make mutation`, which loops gremlins over every `./internal/domain/*/`
+package, one at a time. The list is `MUTATION_FAST_PKGS := $(sort $(wildcard ./internal/domain/*/))` in the
+Makefile, and nothing else defines it, so a new domain package is gated as soon as it exists. The job timeout
+went from 15 to 30 minutes, and the job now runs under `ulimit -v 4000000`. The thresholds did not change; they
+were already plain numbers (`efficacy: 99`, `mutant-coverage: 99`).
+
+Every run used gremlins v0.6.0, the repo's `.gremlins.yaml` (workers 1, timeout coefficient 30), a private
+`GOCACHE`, and `go clean -testcache` first. "Before" is a copy of origin/develop. "After" is this branch, run
+through `make mutation`.
+
+| Package | Class | Before: killed / lived / not covered, efficacy, coverage | After |
+|---|---|---|---|
+| `internal/domain/assignment` | A | 7 / 0 / 0, 100.00%, 100.00% | 9 / 0 / 0, 100.00%, 100.00% (2 new mutants from the `EndActive` fix) |
+| `internal/domain/associate` | A | 3 / 0 / 0, 100.00%, 100.00% | 3 / 0 / 0, 100.00%, 100.00% |
+| `internal/domain/labourplan` | B+C | 9 / 0 / 0, 100.00%, 100.00% | 9 / 0 / 0, 100.00%, 100.00% |
+| `internal/domain/pathcatalog` | B+D | 10 / 0 / 0, 100.00%, 100.00% | 10 / 0 / 0, 100.00%, 100.00% |
+| `internal/domain/shared` | B+D | 17 / 0 / 0, 100.00%, 100.00% | 17 / 0 / 0, 100.00%, 100.00% |
+| `internal/domain/shiftplan` | B | 12 / 0 / 0, 100.00%, 100.00% (the only package mutated on PRs before) | 12 / 0 / 0, 100.00%, 100.00% |
+
+No package needed new tests to pass, and there are no equivalent mutants. The domain is mostly guards, so
+gremlins produces few mutants here (60 in total). That is why the model-based tests were also checked against
+14 hand mutants that gremlins cannot generate; all 14 were killed (list in PBT.md, "Model-based coverage"). The
+weekly `mutation` job still runs the whole `./internal/domain` tree in one pass.

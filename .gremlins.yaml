@@ -21,12 +21,12 @@ unleash:
   threshold:
     # NOTE: gremlins fails when the measured value is <= the threshold
     # (internal/report/report.go), so a threshold must sit strictly BELOW the
-    # number we can meet today. Measured on 2026-08-23 with gremlins v0.6.0:
-    # efficacy 100.00% and mutator coverage 100.00% on both
-    # ./internal/domain/shiftplan (the fast blocking subset — 10 mutants, all
-    # killed, 35s) and the exhaustive ./internal/domain run (23 mutants, all
-    # killed, 47s). 99 therefore locks in today's quality and fails the build
-    # the moment a single mutant survives — the same "gate just under what we
-    # already achieve" approach as the 90% coverage gate in ci.yml.
+    # number we can meet today. Plain numbers on purpose: a quoted value reads
+    # as 0 and the gate never fails. Measured on 2026-12-19 with gremlins
+    # v0.6.0, per package as `make mutation` (the mutation-fast CI job) runs it
+    # over every ./internal/domain/*/ package: assignment 9, associate 3,
+    # labourplan 9, pathcatalog 10, shared 17, shiftplan 12 mutants, all killed
+    # (efficacy and mutator coverage 100.00% in each). 99 therefore fails the
+    # build the moment a single mutant survives in any package.
     efficacy: 99
     mutant-coverage: 99

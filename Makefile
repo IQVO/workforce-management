@@ -18,9 +18,12 @@ COVERAGE_OUT       := coverage.out
 COVERAGE_PKGS      := ./internal/domain/...,./internal/application/...
 COVERAGE_THRESHOLD := 90
 
-# The fast mutation subset — kept in sync with the `mutation-fast` CI job.
-# Thresholds/workers/timeout live in .gremlins.yaml so both use identical settings.
-MUTATION_FAST_PKG  := ./internal/domain/shiftplan
+# The per-PR mutation set — the `mutation-fast` CI job runs `make mutation`, so
+# this list is the single source of truth. Every domain package is mutated on
+# its own (gremlins scores per package, so a weak package cannot hide behind a
+# strong one); a new domain package is gated automatically. Thresholds, workers
+# and timeout live in .gremlins.yaml so every run uses identical settings.
+MUTATION_FAST_PKGS := $(sort $(wildcard ./internal/domain/*/))
 # The exhaustive scheduled run — kept in sync with the `mutation` CI job.
 MUTATION_FULL_PKG  := ./internal/domain
 
@@ -45,7 +48,7 @@ help:
 	@echo "  contract       scripts/contract-test.sh — Schemathesis vs apis/openapi.yaml"
 	@echo "                 (needs DATABASE_URL, KAFKA_BROKERS and the st binary; not in check)"
 	@echo "  arch-test      go test ./internal/architecture/... -v — hexagonal fitness"
-	@echo "  mutation       gremlins on $(MUTATION_FAST_PKG) — the fast blocking subset"
+	@echo "  mutation       gremlins per package on every internal/domain package (the mutation-fast CI job)"
 	@echo "  mutation-full  gremlins on $(MUTATION_FULL_PKG) — the exhaustive scheduled run"
 	@echo "  vuln           govulncheck ./... — supply-chain / stdlib CVE sensor"
 	@echo "  prop           property tests (rapid) at 1000 checks per property"
@@ -135,7 +138,10 @@ mutation:
 		echo "  go install github.com/go-gremlins/gremlins/cmd/gremlins@$(GREMLINS_VERSION)"; \
 		exit 1; \
 	fi
-	$(GREMLINS) unleash $(MUTATION_FAST_PKG)
+	@for p in $(MUTATION_FAST_PKGS); do \
+		echo "== gremlins unleash $$p"; \
+		$(GREMLINS) unleash "$$p" || exit 1; \
+	done
 
 mutation-full:
 	@if ! command -v $(GREMLINS) >/dev/null 2>&1; then \
