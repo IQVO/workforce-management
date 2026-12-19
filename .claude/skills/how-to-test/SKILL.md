@@ -20,8 +20,9 @@ assert nothing.
    `./internal/domain/...,./internal/application/...`) — proves lines
    executed. Proves nothing about whether the test asserted the right
    thing.
-3. **Mutation testing** (`make mutation`, gremlins, scoped to
-   `./internal/domain/shiftplan` for the fast BLOCKING CI job; `make
+3. **Mutation testing** (`make mutation`, gremlins once per
+   `./internal/domain/*/` package, `MUTATION_FAST_PKGS`, for the BLOCKING
+   CI job `mutation-fast`; `make
    mutation-full` on all of `./internal/domain`, scheduled weekly, not
    blocking) — proves the tests actually ASSERT, not merely execute. A
    mutant is a deliberately broken version of the code (`<` -> `<=`,
@@ -86,8 +87,8 @@ instead, following the format that file already uses, and move on.
 ## Diagnosing a `mutation-fast` CI failure: diff against develop, don't chase every LIVED line
 
 ```bash
-gremlins unleash ./internal/domain/shiftplan          # on your branch
-git stash && git checkout origin/develop -- . && gremlins unleash ./internal/domain/shiftplan   # baseline
+gremlins unleash ./internal/domain/<pkg>    # on your branch: the package mutation-fast failed on (one run per package)
+git stash && git checkout origin/develop -- . && gremlins unleash ./internal/domain/<pkg>   # baseline
 ```
 
 Only entries NEW on your branch are your regression. `MUTATION.md` is
@@ -161,7 +162,7 @@ its own `postgres:16-alpine`, never reads an external `DATABASE_URL`.
 make check-all   # check + coverage + arch-test + bdd (the full local gate)
 ```
 
-`make mutation` (the fast blocking subset) and `make vuln` are NOT part
+`make mutation` (the blocking per-package loop) and `make vuln` are NOT part
 of `check-all` locally, but CI runs both (`mutation-fast` and `vuln`
 jobs) on every push/PR — a PR can pass your local `check-all` and still
 go red in CI on either of those; run them explicitly too before pushing
