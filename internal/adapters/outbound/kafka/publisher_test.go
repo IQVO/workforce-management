@@ -197,19 +197,23 @@ func TestPublish_DataCarriesPathPlanValues(t *testing.T) {
 	}
 }
 
-func TestPublish_IgnoresNonShiftPlanCommittedEvents(t *testing.T) {
+func TestPublish_IgnoresEventsOutsideTheIntegrationContract(t *testing.T) {
 	lines := []shiftplan.PathPlan{{PathId: "pack", PlannedHeads: 1, PlannedRate: 10, PlannedHours: 8}}
 	installed := map[shared.PathId]int{"pack": 5}
 	sp := mustCommitPlan(t, lines, installed)
 	sp.PullEvents()
 
 	pub, fw := newTestPublisher(t, sp)
-	other := shared.NewAssociateShiftStarted(time.Now(), "A1", nil)
-	if err := pub.Publish(context.Background(), other); err != nil {
+	// Break, certification and assignment events stay analytics-only.
+	others := []shared.DomainEvent{
+		shared.NewAssociateBreakStarted(time.Now(), "A1"),
+		shared.NewAssociateCertified(time.Now(), "A1", "pack"),
+	}
+	if err := pub.Publish(context.Background(), others...); err != nil {
 		t.Fatalf("publish: %v", err)
 	}
 	if len(fw.msgs) != 0 {
-		t.Fatalf("expected 0 messages for non-ShiftPlanCommitted event, got %d", len(fw.msgs))
+		t.Fatalf("expected 0 messages for events outside the integration contract, got %d", len(fw.msgs))
 	}
 }
 
@@ -290,5 +294,82 @@ func TestPublish_NoEvents_NoWrite(t *testing.T) {
 	}
 	if len(fw.msgs) != 0 {
 		t.Fatalf("expected 0 messages, got %d", len(fw.msgs))
+	}
+}
+
+// TestPublish_GoldenAttendanceCloudEvents pins the exact wire form of the two
+// attendance messages (ADR 0046): the full type string, subject = key = the
+// associate id, the integration dataschema, the byte-identical data payload
+// and the content-type header. site_code is present when the site is known.
+func TestPublish_GoldenAttendanceCloudEvents(t *testing.T) {
+	at := time.Date(2026, 8, 21, 22, 5, 0, 0, time.UTC)
+	cases := []struct {
+		name   string
+		event  shared.DomainEvent
+		golden string
+	}{
+		{
+			name:   "started at a site",
+			event:  shared.NewAssociateShiftStarted(at, "A-1001", []shared.Certification{"pack"}).AtSite("BLD1"),
+			golden: `{"specversion":"1.0","id":"11111111-2222-4333-8444-555555555555","source":"/warehouse/workforce-management","type":"com.warehouse.wes.workforce-management.associate.AssociateShiftStarted","subject":"A-1001","datacontenttype":"application/json","dataschema":"urn:warehouse:workforce-management:events:AssociateShiftStarted:v1","time":"2026-08-21T22:05:00Z","data":{"associate_id":"A-1001","site_code":"BLD1"}}`,
+		},
+		{
+			name:   "ended at a site",
+			event:  shared.NewAssociateShiftEnded(at, "A-1001").AtSite("BLD1"),
+			golden: `{"specversion":"1.0","id":"11111111-2222-4333-8444-555555555555","source":"/warehouse/workforce-management","type":"com.warehouse.wes.workforce-management.associate.AssociateShiftEnded","subject":"A-1001","datacontenttype":"application/json","dataschema":"urn:warehouse:workforce-management:events:AssociateShiftEnded:v1","time":"2026-08-21T22:05:00Z","data":{"associate_id":"A-1001","site_code":"BLD1"}}`,
+		},
+		{
+			name:   "started with an unknown site omits site_code",
+			event:  shared.NewAssociateShiftStarted(at, "A-1001", nil),
+			golden: `{"specversion":"1.0","id":"11111111-2222-4333-8444-555555555555","source":"/warehouse/workforce-management","type":"com.warehouse.wes.workforce-management.associate.AssociateShiftStarted","subject":"A-1001","datacontenttype":"application/json","dataschema":"urn:warehouse:workforce-management:events:AssociateShiftStarted:v1","time":"2026-08-21T22:05:00Z","data":{"associate_id":"A-1001"}}`,
+		},
+		{
+			name:   "ended with an unknown site omits site_code",
+			event:  shared.NewAssociateShiftEnded(at, "A-1001"),
+			golden: `{"specversion":"1.0","id":"11111111-2222-4333-8444-555555555555","source":"/warehouse/workforce-management","type":"com.warehouse.wes.workforce-management.associate.AssociateShiftEnded","subject":"A-1001","datacontenttype":"application/json","dataschema":"urn:warehouse:workforce-management:events:AssociateShiftEnded:v1","time":"2026-08-21T22:05:00Z","data":{"associate_id":"A-1001"}}`,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fw := &fakeWriter{}
+			pub := NewPublisherWithWriter(fw, memory.NewShiftPlanRepo())
+			pub.newID = func() string { return "11111111-2222-4333-8444-555555555555" }
+			if err := pub.Publish(context.Background(), tc.event); err != nil {
+				t.Fatalf("publish: %v", err)
+			}
+			if len(fw.msgs) != 1 {
+				t.Fatalf("expected 1 message, got %d", len(fw.msgs))
+			}
+			if got := string(fw.msgs[0].Value); got != tc.golden {
+				t.Errorf("value mismatch\n got: %s\nwant: %s", got, tc.golden)
+			}
+			if string(fw.msgs[0].Key) != "A-1001" {
+				t.Errorf("key = %q, want the associate id A-1001", fw.msgs[0].Key)
+			}
+			if ct, ok := headerValue(fw.msgs[0].Headers, "content-type"); !ok || ct != "application/cloudevents+json; charset=UTF-8" {
+				t.Errorf("content-type header = %q (present=%v)", ct, ok)
+			}
+		})
+	}
+}
+
+// TestPublish_AttendanceAndPlanEventsInOneCall: one call with an attendance
+// event and a committed plan yields both messages, in event order.
+func TestPublish_AttendanceAndPlanEventsInOneCall(t *testing.T) {
+	sp := mustCommitPlan(t, []shiftplan.PathPlan{{PathId: "pack", PlannedHeads: 1, PlannedRate: 10, PlannedHours: 8}}, map[shared.PathId]int{"pack": 5})
+	committed := sp.PullEvents()
+	pub, fw := newTestPublisher(t, sp)
+	started := shared.NewAssociateShiftStarted(time.Now(), "A1", nil).AtSite("BLD1")
+	events := append([]shared.DomainEvent{started}, committed...)
+	if err := pub.Publish(context.Background(), events...); err != nil {
+		t.Fatalf("publish: %v", err)
+	}
+	if len(fw.msgs) != 2 {
+		t.Fatalf("expected 1 attendance + 1 plan line message, got %d", len(fw.msgs))
+	}
+	e0, _ := cloudevents.Decode(fw.msgs[0].Value)
+	e1, _ := cloudevents.Decode(fw.msgs[1].Value)
+	if e0.Type() != cloudevents.TypeAssociateShiftStarted || e1.Type() != cloudevents.TypeShiftPlanCommitted {
+		t.Fatalf("types in event order = %q, %q", e0.Type(), e1.Type())
 	}
 }

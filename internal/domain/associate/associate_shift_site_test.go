@@ -50,3 +50,36 @@ func TestSite_SurvivesLifecycleTransitions(t *testing.T) {
 		t.Fatalf("site must not change over the shift lifecycle, got %q", a.SiteCode())
 	}
 }
+
+// ADR 0046: the attendance events carry the roster entry's site, and an
+// unknown site stays empty (the integration payload then omits it).
+func TestAttendanceEvents_CarryTheRosterSite(t *testing.T) {
+	now := time.Now()
+	scoped := NewAssociateShiftAtSite("assoc-1", nil, shared.SiteCode("WH1"), now)
+	scoped.EndShift(now)
+	events := scoped.PullEvents()
+	if len(events) != 2 {
+		t.Fatalf("want AssociateShiftStarted then AssociateShiftEnded, got %v", events)
+	}
+	if started, ok := events[0].(shared.AssociateShiftStarted); !ok || started.SiteCode != "WH1" {
+		t.Fatalf("AssociateShiftStarted = %+v, want site WH1", events[0])
+	}
+	if ended, ok := events[1].(shared.AssociateShiftEnded); !ok || ended.SiteCode != "WH1" {
+		t.Fatalf("AssociateShiftEnded = %+v, want site WH1", events[1])
+	}
+
+	legacy := NewAssociateShift("assoc-2", nil, now)
+	legacy.EndShift(now)
+	for _, e := range legacy.PullEvents() {
+		switch ev := e.(type) {
+		case shared.AssociateShiftStarted:
+			if ev.SiteCode != "" {
+				t.Fatalf("legacy start carries site %q, want none", ev.SiteCode)
+			}
+		case shared.AssociateShiftEnded:
+			if ev.SiteCode != "" {
+				t.Fatalf("legacy end carries site %q, want none", ev.SiteCode)
+			}
+		}
+	}
+}

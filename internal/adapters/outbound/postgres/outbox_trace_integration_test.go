@@ -139,11 +139,11 @@ func kafkaHeaderValue(headers []kafkago.Header, key string) (string, bool) {
 }
 
 // storedTraceparent returns the traceparent persisted on the only outbox row
-// for eventType ("" when there is none).
-func storedTraceparent(t *testing.T, ctx context.Context, pool *pgxpool.Pool, eventType string) string {
+// for eventType on topic ("" when it has none).
+func storedTraceparent(t *testing.T, ctx context.Context, pool *pgxpool.Pool, eventType, topic string) string {
 	t.Helper()
 	var raw []byte
-	if err := pool.QueryRow(ctx, `SELECT headers FROM outbox_events WHERE event_type = $1`, eventType).Scan(&raw); err != nil {
+	if err := pool.QueryRow(ctx, `SELECT headers FROM outbox_events WHERE event_type = $1 AND topic = $2`, eventType, topic).Scan(&raw); err != nil {
 		t.Fatalf("read stored headers: %v", err)
 	}
 	var hs []map[string]string
@@ -161,13 +161,13 @@ func storedTraceparent(t *testing.T, ctx context.Context, pool *pgxpool.Pool, ev
 // relayOnceTo drains the outbox once onto a real RelaySink over brokers, on
 // a span-less context: continuity must come from the stored row, not from
 // the caller.
-func relayOnceTo(t *testing.T, pool *pgxpool.Pool, brokers []string) {
+func relayOnceTo(t *testing.T, pool *pgxpool.Pool, brokers []string, rows int) {
 	t.Helper()
 	sink := outboundkafka.NewRelaySink(brokers)
 	t.Cleanup(func() { _ = sink.Close() })
 	relay := postgres.NewOutboxRelay(pool, sink, slog.Default(), postgres.WithMaxAttempts(20))
-	if n, err := relay.RelayOnce(context.Background()); err != nil || n != 1 {
-		t.Fatalf("relay: n=%d err=%v", n, err)
+	if n, err := relay.RelayOnce(context.Background()); err != nil || n != rows {
+		t.Fatalf("relay: n=%d err=%v, want %d rows", n, err, rows)
 	}
 }
 
@@ -181,7 +181,7 @@ func TestOutboxTrace_TraceparentCrossesTheOutboxToKafka(t *testing.T) {
 	pool := outboxDB(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	brokers := startTraceKafka(t, ctx, outboundkafka.AnalyticsTopic)
+	brokers := startTraceKafka(t, ctx, outboundkafka.Topic, outboundkafka.AnalyticsTopic)
 
 	d := newDeps(pool)
 	start := &usecases.StartAssociateShift{Associates: d.associates, Events: d.pub, Clock: fixedClock{t: time.Now().UTC()}, UnitOfWork: d.uow}
@@ -193,11 +193,20 @@ func TestOutboxTrace_TraceparentCrossesTheOutboxToKafka(t *testing.T) {
 	want := reqSpan.SpanContext()
 	wantTraceparent := fmt.Sprintf("00-%s-%s-01", want.TraceID(), want.SpanID())
 
-	if got := storedTraceparent(t, ctx, pool, cloudevents.TypeAssociateShiftStarted); got != wantTraceparent {
-		t.Fatalf("outbox row traceparent = %q, want the request span's %q", got, wantTraceparent)
+	// The shift start is on both topics (ADR 0046): each row keeps the request's trace.
+	for _, topic := range []string{outboundkafka.Topic, outboundkafka.AnalyticsTopic} {
+		if got := storedTraceparent(t, ctx, pool, cloudevents.TypeAssociateShiftStarted, topic); got != wantTraceparent {
+			t.Fatalf("outbox row on %s: traceparent = %q, want the request span's %q", topic, got, wantTraceparent)
+		}
 	}
 
-	relayOnceTo(t, pool, brokers)
+	// One shift start is two rows (integration and analytics, ADR 0046).
+	relayOnceTo(t, pool, brokers, 2)
+
+	im := readOneMessage(t, ctx, brokers, outboundkafka.Topic)
+	if got, ok := kafkaHeaderValue(im.Headers, "traceparent"); !ok || got != wantTraceparent {
+		t.Fatalf("integration Kafka traceparent = %q (present=%v), want %q", got, ok, wantTraceparent)
+	}
 
 	msg := readOneMessage(t, ctx, brokers, outboundkafka.AnalyticsTopic)
 	got, ok := kafkaHeaderValue(msg.Headers, "traceparent")
@@ -234,7 +243,7 @@ func TestOutboxTrace_RowWithoutTraceHeadersRelaysUnchanged(t *testing.T) {
 		t.Fatalf("insert untraced outbox row: %v", err)
 	}
 
-	relayOnceTo(t, pool, brokers)
+	relayOnceTo(t, pool, brokers, 1)
 
 	msg := readOneMessage(t, ctx, brokers, topic)
 	if string(msg.Key) != "associate-untraced" || string(msg.Value) != `{}` {

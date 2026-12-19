@@ -84,9 +84,9 @@ Design decisions worth calling out:
 `AssociateCertified`, `AssociateBreakStarted`, `AssociateBreakEnded`,
 `LaborAssigned`, `LaborReassigned`, `PathUnderstaffed`, `AssociateShiftEnded`.
 
-Full catalog is documented in `apis/asyncapi.yaml`; only `ShiftPlanCommitted`
-is published externally today (see rules/integrations.md) — the rest are
-raised and consumed in-process.
+Full catalog is documented in `apis/asyncapi.yaml`; only `ShiftPlanCommitted`,
+`AssociateShiftStarted` and `AssociateShiftEnded` are published externally
+(ADR 0046, see rules/integrations.md) — the rest reach only the analytics topic.
 
 ## Use cases (application layer, `internal/application/usecases/`)
 

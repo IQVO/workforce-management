@@ -176,7 +176,7 @@ func (h *shiftHarness) endShift(_ *rapid.T) {
 	at := h.tick()
 	h.sut.EndShift(at)
 	if !h.m.ended {
-		h.m.events = append(h.m.events, shared.NewAssociateShiftEnded(at, shiftModelId))
+		h.m.events = append(h.m.events, shared.NewAssociateShiftEnded(at, shiftModelId).AtSite(h.m.site))
 	}
 	h.m.ended = true
 }
@@ -259,7 +259,7 @@ func newShiftHarness(t *rapid.T) *shiftHarness {
 		m.site = rapid.SampledFrom([]shared.SiteCode{"", "SITE-1", "SITE-2"}).Draw(t, "site")
 		h.sut = NewAssociateShiftAtSite(shiftModelId, initial, m.site, propEpoch)
 	}
-	m.events = []shared.DomainEvent{shared.NewAssociateShiftStarted(propEpoch, shiftModelId, initial)}
+	m.events = []shared.DomainEvent{shared.NewAssociateShiftStarted(propEpoch, shiftModelId, initial).AtSite(m.site)}
 	return h
 }
 
