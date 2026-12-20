@@ -22,7 +22,7 @@ local pass predicts a CI pass. The commands below are copied from the
 | MCP evals | Tool schemas, wire conformance, behaviour | `internal/adapters/inbound/mcp/eval_*_test.go`, `evalsuite_test.go` | `go test ./internal/adapters/inbound/mcp/... -race -run '^TestEval\|^TestMCPEvalSuite' -v` | nothing |
 | Integration | Real Postgres and real Kafka through testcontainers-go, including `TestRunOnRealPostgresAndKafka` (`cmd/workforce/e2e_integration_test.go`), which boots the real `run()` and asserts Postgres rows and the CloudEvents on both output topics | files with `//go:build integration` | `make integration` (`go test -tags=integration ./... -race -count=1`) | Docker |
 | Contract | Schemathesis property-based tests of the running binary against `apis/openapi.yaml`, on a real Postgres and a real Kafka (the CI job uses service containers; `docker compose up -d --wait` locally) | `scripts/contract-test.sh` | `make contract` | `DATABASE_URL`, `KAFKA_BROKERS` and `st` (Schemathesis 4.28.0) |
-| Mutation | gremlins on the domain | `.gremlins.yaml` | `make mutation` (fast) / `make mutation-full` | gremlins v0.6.0 |
+| Mutation | gremlins on the domain | `.gremlins.yaml` | `make mutation` (one run per domain package) / `make mutation-full` | gremlins v0.6.0 |
 
 Bundles: `make check` = `fmt-check vet build lint test`, the fast
 pre-commit loop. `make check-all` = `check` + `coverage arch-test bdd`, to run
@@ -178,9 +178,22 @@ The `evals-tests` CI job runs
 
 `.gremlins.yaml`: `workers: 1`, `timeout-coefficient: 30`, thresholds
 **`efficacy: 99`** and **`mutant-coverage: 99`**. gremlins fails when a value is
-at or below its threshold, so a single surviving mutant fails the run. On
-2026-08-23 the file records 100 % on both the fast subset
-(`./internal/domain/shiftplan`, 10 mutants) and the full domain (23 mutants).
+at or below its threshold, so a single surviving mutant fails the run. `make mutation` and the `mutation-fast` job run gremlins once per package of
+the Makefile's `MUTATION_FAST_PKGS` (every `./internal/domain/*/` package:
+`assignment`, `associate`, `labourplan`, `pathcatalog`, `shared`, `shiftplan`),
+each against those thresholds; `MUTATION.md` has the per-package numbers.
+
+## Model-based tests
+
+`PBT.md` (section "Model-based coverage") classifies every domain package and
+lists its property tests, following the fleet rule
+`.claude/rules/fleet/property-and-fuzz-testing.md`. The model-based rapid tests
+(`TestAssociateShiftModelProp`, `TestLaborAssignmentModelProp`,
+`TestRosterServiceModelProp`) each run random command sequences against an
+independent model and check every return, error, event and invariant, with a
+`...Coverage` twin that fails when an action never ran; they are what
+`mutation-fast` measures. `make prop` runs every property test at 1000 checks
+per property (only the packages that import rapid).
 
 ## CI jobs (`.github/workflows/ci.yml`)
 
@@ -197,7 +210,7 @@ Triggers: push and pull_request on `main` and `develop`, a weekly cron
 | `contract` | Schemathesis 4.28.0 through `scripts/contract-test.sh` against a `postgres:16` service container | every run |
 | `evals-tests` | MCP E1, E2, E3 evals | every run |
 | `integration` | `go test -tags=integration ./... -race -count=1` (testcontainers) | every run |
-| `mutation-fast` | `gremlins unleash ./internal/domain/shiftplan` | every run |
+| `mutation-fast` | `make mutation`: `gremlins unleash` per `./internal/domain/*/` package | every run |
 | `mutation` | `gremlins unleash ./internal/domain --workers 1 --timeout-coefficient 30`. Opens or closes a `harness:red` issue. | schedule / dispatch only |
 | `drift` | `deadcode -test`, `go mod tidy -diff`, knip on `web/`, a coverage-quality mutant report (all informational) | schedule / dispatch only |
 | `api-lint` | Spectral on `apis/openapi.yaml`, `apis/openapi-reports.yaml` and `apis/asyncapi.yaml` (`--fail-severity=warn`) | every run |
