@@ -170,6 +170,11 @@ Rejected with `409`.
 would breach `MAX_HOURS_PER_SHIFT` (default 8). This fires from `AssignLabor`
 and `EndAssociateShift`, both of which log a closed interval's hours.
 
+Hours only accrue: `LogHours` first rejects a negative or NaN amount with
+`ErrInvalidHours` (`409 invalid-hours`, RETRYABLE). An interval is negative only
+while the server clock is behind the assignment's start, so the same request
+passes once the clock has caught up; nothing is logged in the meantime.
+
 Tests: `usecases.TestAssignLabor_LogHoursExceedsMax`,
 `usecases.TestEndAssociateShift_LogHoursExceedsMax`.
 

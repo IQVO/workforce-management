@@ -216,7 +216,7 @@ func (h *svcHarness) startShift(t *rapid.T) {
 			next.certs[c] = true
 		}
 		h.model[id] = next
-	}, shared.NewAssociateShiftStarted(now, id, certs))
+	}, shared.NewAssociateShiftStarted(now, id, certs).AtSite(site))
 	if shift == nil || shift.AssociateId() != id || shift.SiteCode() != site || shift.HoursLogged() != 0 || shift.Ended() || shift.IsOnBreak() {
 		t.Fatalf("StartAssociateShift returned %+v, want a fresh shift for %s at %q", shift, id, site)
 	}
@@ -359,7 +359,11 @@ func (h *svcHarness) endShift(t *rapid.T) {
 	}
 	var events []shared.DomainEvent
 	if label != "ok:endAgain" {
-		events = []shared.DomainEvent{shared.NewAssociateShiftEnded(now, id)}
+		var site shared.SiteCode // unknown for a ghost id: the event is never published then
+		if ok {
+			site = a.site
+		}
+		events = []shared.DomainEvent{shared.NewAssociateShiftEnded(now, id).AtSite(site)}
 	}
 	err := h.end.Execute(context.Background(), id)
 	h.settle(t, label, err, want, func() {

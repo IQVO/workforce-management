@@ -93,14 +93,17 @@ func fleetCatalogue() *pathcatalog.Catalogue {
 
 // recordingSink records what the relay sends and can fail on one event type.
 type recordingSink struct {
-	sent    []outboundkafka.Encoded
-	failOn  string // EventType to fail on, "" for never
-	failErr error
+	sent   []outboundkafka.Encoded
+	failOn string // EventType to fail on, "" for never
+	// failTopic narrows failOn to one topic when set: the two attendance
+	// events are on both topics (ADR 0046), so a type alone matches two rows.
+	failTopic string
+	failErr   error
 }
 
 func (s *recordingSink) Send(_ context.Context, msgs ...outboundkafka.Encoded) error {
 	for _, m := range msgs {
-		if s.failOn != "" && m.EventType == s.failOn {
+		if s.failOn != "" && m.EventType == s.failOn && (s.failTopic == "" || m.Topic == s.failTopic) {
 			return s.failErr
 		}
 		s.sent = append(s.sent, m)
@@ -274,13 +277,16 @@ func TestOutbox_AssignLabor_CommitsAssociateAssignmentAndEventTogether(t *testin
 		t.Fatalf("expected 2 hours logged on the associate, got %v err=%v", a, err)
 	}
 	// Analytics rows: AssociateShiftStarted, LaborAssigned, LaborReassigned.
-	// No integration rows: the integration contract only carries
-	// ShiftPlanCommitted.
+	// Integration rows: only the attendance event (ADR 0046); the
+	// assignments stay analytics-only.
 	if got := countOutbox(t, pool, "topic = '"+outboundkafka.AnalyticsTopic+"'"); got != 3 {
 		t.Fatalf("expected 3 analytics rows, got %d", got)
 	}
-	if got := countOutbox(t, pool, "topic = '"+outboundkafka.Topic+"'"); got != 0 {
-		t.Fatalf("expected no integration rows for associate events, got %d", got)
+	if got := countOutbox(t, pool, "topic = '"+outboundkafka.Topic+"'"); got != 1 {
+		t.Fatalf("expected 1 integration row (AssociateShiftStarted), got %d", got)
+	}
+	if got := countOutbox(t, pool, "topic = '"+outboundkafka.Topic+"' AND event_type = '"+cloudevents.TypeAssociateShiftStarted+"'"); got != 1 {
+		t.Fatalf("the integration row must be AssociateShiftStarted, got %d of it", got)
 	}
 }
 
@@ -367,9 +373,10 @@ func TestOutboxRelay_PublishesInIdOrderAcrossTopicsAndMarksRows(t *testing.T) {
 	if err != nil {
 		t.Fatalf("relay: %v", err)
 	}
-	// AssociateShiftStarted(analytics), ShiftPlanCommitted(integration),
+	// AssociateShiftStarted(integration, then analytics), ShiftPlanCommitted(integration),
 	// ShiftPlanCommitted(analytics), AssociateCertified(analytics).
 	want := []struct{ topic, typ string }{
+		{outboundkafka.Topic, cloudevents.TypeAssociateShiftStarted},
 		{outboundkafka.AnalyticsTopic, cloudevents.TypeAssociateShiftStarted},
 		{outboundkafka.Topic, cloudevents.TypeShiftPlanCommitted},
 		{outboundkafka.AnalyticsTopic, cloudevents.TypeShiftPlanCommitted},
@@ -384,7 +391,7 @@ func TestOutboxRelay_PublishesInIdOrderAcrossTopicsAndMarksRows(t *testing.T) {
 		}
 	}
 	if string(sink.sent[0].Key) != "A1" {
-		t.Fatalf("analytics key must be the aggregate id, got %q", sink.sent[0].Key)
+		t.Fatalf("key must be the associate id on both topics, got %q", sink.sent[0].Key)
 	}
 	// The relay republishes the exact persisted bytes: the CloudEvents id was
 	// minted once at Encode time, so the relayed id is the stored id.
@@ -436,8 +443,10 @@ func TestOutboxRelay_SinkFailure_StopsAtFailedRowAndRecoversInOrder(t *testing.T
 	if err == nil {
 		t.Fatal("expected the failing row to surface an error")
 	}
-	if n != 1 || len(sink.sent) != 1 || sink.sent[0].EventType != cloudevents.TypeAssociateShiftStarted {
-		t.Fatalf("expected only AssociateShiftStarted published before the failure, got n=%d sent=%v", n, sink.sent)
+	// AssociateShiftStarted is on both topics (ADR 0046): its two rows publish before the failure.
+	if n != 2 || len(sink.sent) != 2 || sink.sent[0].EventType != cloudevents.TypeAssociateShiftStarted ||
+		sink.sent[1].EventType != cloudevents.TypeAssociateShiftStarted {
+		t.Fatalf("expected only the two AssociateShiftStarted rows published before the failure, got n=%d sent=%v", n, sink.sent)
 	}
 	if got := countOutbox(t, pool, "published_at IS NULL"); got != 2 {
 		t.Fatalf("expected AssociateCertified and AssociateBreakStarted still pending (ordering preserved), got %d pending", got)
@@ -460,7 +469,7 @@ func TestOutboxRelay_SinkFailure_StopsAtFailedRowAndRecoversInOrder(t *testing.T
 	if err != nil || n != 2 {
 		t.Fatalf("recovery pass: n=%d err=%v", n, err)
 	}
-	if sink.sent[1].EventType != cloudevents.TypeAssociateCertified || sink.sent[2].EventType != cloudevents.TypeAssociateBreakStarted {
+	if sink.sent[2].EventType != cloudevents.TypeAssociateCertified || sink.sent[3].EventType != cloudevents.TypeAssociateBreakStarted {
 		t.Fatalf("expected AssociateCertified then AssociateBreakStarted after recovery, got %v", sink.sent)
 	}
 	if got := countOutbox(t, pool, "published_at IS NULL"); got != 0 {
@@ -489,14 +498,16 @@ func TestOutboxRelay_RunDrainsUntilCancelled(t *testing.T) {
 	if err := relay.Run(runCtx); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("expected Run to return the ctx error, got %v", err)
 	}
-	if len(sink.sent) != 3 || countOutbox(t, pool, "published_at IS NULL") != 0 {
-		t.Fatalf("expected Run to drain all 3 rows, sent=%d", len(sink.sent))
+	// Three shift starts, each on both topics (ADR 0046): six rows.
+	if len(sink.sent) != 6 || countOutbox(t, pool, "published_at IS NULL") != 0 {
+		t.Fatalf("expected Run to drain all 6 rows, sent=%d", len(sink.sent))
 	}
 }
 
-// seedPoisonThenGood writes two outbox rows in id order: AssociateShiftStarted
-// (the row the test sink rejects, the "poison") and then AssociateCertified
-// for the same associate (same key), a row that publishes fine.
+// seedPoisonThenGood writes three outbox rows in id order: AssociateShiftStarted
+// on the integration topic (the row the test sink rejects, the "poison"), the
+// same event on the analytics topic, and AssociateCertified for the same
+// associate (same key): rows that publish fine.
 func seedPoisonThenGood(t *testing.T, pool *pgxpool.Pool) {
 	t.Helper()
 	ctx := context.Background()
@@ -517,8 +528,8 @@ func poisonAttempts(t *testing.T, pool *pgxpool.Pool) (int, string) {
 	var attempts int
 	var lastErr string
 	if err := pool.QueryRow(context.Background(),
-		"SELECT attempts, coalesce(last_error,'') FROM outbox_events WHERE event_type = $1 AND published_at IS NULL",
-		cloudevents.TypeAssociateShiftStarted).Scan(&attempts, &lastErr); err != nil {
+		"SELECT attempts, coalesce(last_error,'') FROM outbox_events WHERE event_type = $1 AND topic = $2 AND published_at IS NULL",
+		cloudevents.TypeAssociateShiftStarted, outboundkafka.Topic).Scan(&attempts, &lastErr); err != nil {
 		t.Fatalf("read poison row: %v", err)
 	}
 	return attempts, lastErr
@@ -537,7 +548,7 @@ func TestOutboxRelay_MaxAttempts_PoisonRowIsExcludedAndTheNextRowPublishes(t *te
 
 	var logs bytes.Buffer
 	logger := slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
-	sink := &recordingSink{failOn: cloudevents.TypeAssociateShiftStarted, failErr: errors.New("message too large")}
+	sink := &recordingSink{failOn: cloudevents.TypeAssociateShiftStarted, failTopic: outboundkafka.Topic, failErr: errors.New("message too large")}
 	relay := postgres.NewOutboxRelay(pool, sink, logger, postgres.WithMaxAttempts(2))
 
 	for pass := 1; pass <= 2; pass++ {
@@ -553,20 +564,21 @@ func TestOutboxRelay_MaxAttempts_PoisonRowIsExcludedAndTheNextRowPublishes(t *te
 		t.Fatalf("reaching the cap must log an ERROR naming the row (id, topic, type, key), got %s", logs.String())
 	}
 
-	// Pass 3: the poison row is excluded; the good row behind it publishes.
+	// Pass 3: the poison row is excluded; the two rows behind it publish.
 	n, err := relay.RelayOnce(ctx)
-	if err != nil || n != 1 {
-		t.Fatalf("pass 3: want the next row published past the parked one, got n=%d err=%v", n, err)
+	if err != nil || n != 2 {
+		t.Fatalf("pass 3: want the next rows published past the parked one, got n=%d err=%v", n, err)
 	}
-	if len(sink.sent) != 1 || sink.sent[0].EventType != cloudevents.TypeAssociateCertified {
-		t.Fatalf("want only AssociateCertified sent, got %v", sink.sent)
+	if len(sink.sent) != 2 || sink.sent[0].EventType != cloudevents.TypeAssociateShiftStarted || sink.sent[0].Topic != outboundkafka.AnalyticsTopic ||
+		sink.sent[1].EventType != cloudevents.TypeAssociateCertified {
+		t.Fatalf("want the analytics AssociateShiftStarted then AssociateCertified sent, got %v", sink.sent)
 	}
 	if attempts, _ := poisonAttempts(t, pool); attempts != 2 {
 		t.Fatalf("the parked row must not be claimed again, attempts=%d", attempts)
 	}
 
 	// Operator re-arm (runbook): attempts = 0, broker fixed -> it publishes.
-	if _, err := pool.Exec(ctx, "UPDATE outbox_events SET attempts = 0 WHERE event_type = $1", cloudevents.TypeAssociateShiftStarted); err != nil {
+	if _, err := pool.Exec(ctx, "UPDATE outbox_events SET attempts = 0 WHERE event_type = $1 AND topic = $2", cloudevents.TypeAssociateShiftStarted, outboundkafka.Topic); err != nil {
 		t.Fatalf("re-arm: %v", err)
 	}
 	sink.failOn = ""
@@ -586,7 +598,7 @@ func TestOutboxRelay_WithoutMaxAttempts_RetriesWithoutBound(t *testing.T) {
 	ctx := context.Background()
 	seedPoisonThenGood(t, pool)
 
-	sink := &recordingSink{failOn: cloudevents.TypeAssociateShiftStarted, failErr: errors.New("message too large")}
+	sink := &recordingSink{failOn: cloudevents.TypeAssociateShiftStarted, failTopic: outboundkafka.Topic, failErr: errors.New("message too large")}
 	relay := postgres.NewOutboxRelay(pool, sink, slog.Default(), postgres.WithMaxAttempts(0))
 	for pass := 1; pass <= 3; pass++ {
 		if _, err := relay.RelayOnce(ctx); err == nil {

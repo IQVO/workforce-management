@@ -21,6 +21,7 @@ func TestRejectionReasonMapsEveryGate(t *testing.T) {
 		{name: "on break", err: associate.ErrOnBreak, want: ReasonOnBreak},
 		{name: "shift ended", err: associate.ErrShiftEnded, want: ReasonShiftEnded},
 		{name: "max hours", err: associate.ErrMaxHoursExceeded, want: ReasonMaxHoursExceeded},
+		{name: "negative hours", err: associate.ErrInvalidHours, want: ReasonInvalidHours},
 		{name: "unknown associate", err: ports.ErrNotFound, want: ReasonAssociateNotFound},
 		{name: "wrapped sentinel still maps", err: errors.Join(errors.New("save failed"), associate.ErrOnBreak), want: ReasonOnBreak},
 		{name: "anything else", err: errors.New("boom"), want: ReasonInternalError},

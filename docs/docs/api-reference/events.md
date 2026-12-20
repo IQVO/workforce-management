@@ -19,7 +19,7 @@ consumes is a **CloudEvents 1.0** event — mandatory, with no other envelope
 | **Protocol** | Kafka |
 | **Default content type** | `application/cloudevents+json` |
 | **Events in the catalog** | 10 |
-| **On the integration topic** | 1 — `ShiftPlanCommitted` |
+| **On the integration topic** | 3 — `ShiftPlanCommitted`, `AssociateShiftStarted`, `AssociateShiftEnded` ([ADR 0046](../adr/0046-attendance-events-on-the-integration-topic.md)) |
 | **On the analytics topic** (`warehouse.workforce.analytics`) | all 10 |
 
 ## The CloudEvents envelope
@@ -124,6 +124,23 @@ ShiftPlan aggregate, so they land on one partition in order.
 **Downstream consumer:** `wes-work-planning`, which projects it into its
 `LaborPlanObserved` read model keyed by `path_id`, and explicitly does *not*
 feed it into its own `ShiftPlan` aggregate.
+
+### `AssociateShiftStarted` and `AssociateShiftEnded` (integration form)
+
+[ADR 0046](../adr/0046-attendance-events-on-the-integration-topic.md). The clock facts of a roster entry, one
+message each, for contexts that compare actual attendance with a schedule.
+
+**Types:** `...associate.AssociateShiftStarted`, `...associate.AssociateShiftEnded` ·
+**Subject and Kafka key:** `{associate_id}` · **Dataschema:**
+`urn:warehouse:workforce-management:events:<EventName>:v1`
+
+| `data` field | Type | Meaning |
+| --- | --- | --- |
+| `associate_id` | string | The associate |
+| `site_code` | string, optional | Canonical site of the roster entry. Omitted when unknown: absence means unknown, never "all sites" |
+
+`time` is when the roster entry was created or closed. No shift id is carried: a roster entry has none. The
+certifications are not on this form. The analytics form of the same two events (below) is unchanged.
 
 ## Analytics topic — `warehouse.workforce.analytics`
 

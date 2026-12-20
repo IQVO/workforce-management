@@ -31,7 +31,7 @@ cleanly` or `opentelemetry shutdown failed`.
 
 | Instrument | Type | Unit | Attributes | Emitted by | Source |
 |---|---|---|---|---|---|
-| `workforce.labor_assignments` | Int64Counter | `{assignment}` | `workforce.path.id`; `outcome` = `accepted`\|`rejected`; `reason` (rejected only) = `uncertified`, `on_break`, `shift_ended`, `max_hours_exceeded`, `associate_not_found`, `internal_error` | `cmd/workforce` (REST `AssignLabor`) and `cmd/mcp` (`assign_labor`) | `internal/adapters/outbound/telemetry/labor_metrics.go`, reasons in `internal/application/usecases/metrics.go` |
+| `workforce.labor_assignments` | Int64Counter | `{assignment}` | `workforce.path.id`; `outcome` = `accepted`\|`rejected`; `reason` (rejected only) = `uncertified`, `on_break`, `shift_ended`, `max_hours_exceeded`, `invalid_hours`, `associate_not_found`, `internal_error` | `cmd/workforce` (REST `AssignLabor`) and `cmd/mcp` (`assign_labor`) | `internal/adapters/outbound/telemetry/labor_metrics.go`, reasons in `internal/application/usecases/metrics.go` |
 | `workforce.outbox.lag_seconds` | Float64ObservableGauge | `s` | none | `cmd/workforce`, only with `EVENT_PUBLISHER=kafka` (the relay owner) | `internal/adapters/outbound/postgres/outbox_metrics.go` |
 | `circuit_breaker.state` | Int64Gauge | `{state}` | `dependency` = `labor-performance`\|`fulfillment-execution` | `cmd/workforce`, only for clients in `http` mode | `internal/adapters/outbound/telemetry/circuit_breaker_metrics.go` |
 

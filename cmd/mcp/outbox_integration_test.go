@@ -56,8 +56,9 @@ func outboxRows(t *testing.T, pool *pgxpool.Pool) []outboxRow {
 // HTTP, and asserts that the transactional outbox holds an UNPUBLISHED row
 // for the analytics topic per event (LaborAssigned, then LaborReassigned).
 // The relay stays in cmd/workforce, so rows (not Kafka messages) are the
-// contract of this binary (ADR-0016). The integration topic only carries
-// ShiftPlanCommitted, which no MCP tool raises, so it correctly gets no row.
+// contract of this binary (ADR-0016). The integration topic carries
+// ShiftPlanCommitted and the attendance events (ADR 0046); no MCP tool raises
+// them (the shift is started over REST), so it correctly gets no row.
 // A catalogue-invalid pathId is rejected (ADR-0013) before anything is
 // stored.
 func TestMCPAssignLabor_WritesOutboxRows(t *testing.T) {

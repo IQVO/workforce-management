@@ -218,6 +218,7 @@ The bespoke `{"error": "..."}` shape (`errorResponse` in `dto.go`,
 | `associate.ErrOnBreak` | `associate-on-break` | 409 |
 | `associate.ErrShiftEnded` | `associate-shift-ended` | 409 |
 | `associate.ErrMaxHoursExceeded` | `max-hours-exceeded` | 409 |
+| `associate.ErrInvalidHours` | `invalid-hours` | 409 |
 | `assignment.ErrCertificationRequired` | `certification-required` | 409 |
 | `shiftplan.ErrPlannedHeadsExceedInstalled` | `planned-heads-exceed-installed` | 409 |
 | `shiftplan.ErrPlannedHoursExceedCapacity` | `planned-hours-exceed-capacity` | 409 |

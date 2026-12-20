@@ -455,7 +455,10 @@ and, only as the REST rollback, labor-performance's `GET /task-types/{taskType}/
 [docs/docs/ecosystem/integration.md](docs/docs/ecosystem/integration.md) for
 the full edge list.
 
-- **Topic**: `warehouse.workforce.events`
+- **Topic**: `warehouse.workforce.events`: `ShiftPlanCommitted` (one message per
+  `PathPlan` line) and the attendance events `AssociateShiftStarted` /
+  `AssociateShiftEnded` (one message each, key = associate id, `data` =
+  `associate_id` and an optional `site_code`; [ADR 0046](docs/docs/adr/0046-attendance-events-on-the-integration-topic.md))
 - **Broker**: `KAFKA_BROKERS` (mandatory, no default) — the fleet's one
   shared broker (in the `warehouse-infra` k3s cluster, exposed on the host
   at `localhost:9092`); this repo's own `docker-compose.yml` also runs a
@@ -551,7 +554,7 @@ That is enforced by a test
 | Traces | a client child span per Postgres round-trip via `otelpgx`, carrying the **parameterized** SQL (`$1`, `$2`, … — literal values are never recorded) |
 | Traces | with `EVENT_PUBLISHER=kafka`, the W3C trace context is captured into each outbox row's headers when the event is raised; the relay's `kafka.publish outbox` producer span forwards those headers untouched, so a consumer's span parents onto the originating request's trace |
 | Metrics | `http.server.request.duration` (histogram, seconds, OTel HTTP semconv) |
-| Metrics | `workforce.labor_assignments` (counter) — every `AssignLabor` attempt, attributed `workforce.assignment.outcome=accepted\|rejected`, `workforce.path.id`, and on rejection `workforce.assignment.reason` (`uncertified`, `on_break`, `shift_ended`, `max_hours_exceeded`, `associate_not_found`, `internal_error`) |
+| Metrics | `workforce.labor_assignments` (counter) — every `AssignLabor` attempt, attributed `workforce.assignment.outcome=accepted\|rejected`, `workforce.path.id`, and on rejection `workforce.assignment.reason` (`uncertified`, `on_break`, `shift_ended`, `max_hours_exceeded`, `invalid_hours`, `associate_not_found`, `internal_error`) |
 | Metrics | Go runtime metrics (goroutines, GC, memory) via `contrib/instrumentation/runtime` |
 | Logs | JSON to stdout via `log/slog`, level from `LOG_LEVEL`; request-scoped lines carry `trace_id`, `span_id`, `route` and `request_id` |
 
@@ -757,7 +760,7 @@ must never select the frontend, analytics or MCP pods.
 
 ## Architecture Decision Records
 
-The ADR index lives at [docs/docs/adr/index.md](docs/docs/adr/index.md) — 41 decisions, from the
+The ADR index lives at [docs/docs/adr/index.md](docs/docs/adr/index.md) — 46 decisions, from the
 hexagonal layout to the CloudEvents-only envelope and the transactional
 outbox.
 

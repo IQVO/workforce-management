@@ -16,7 +16,7 @@ two REST edges are selected by an env var. The table below lists every edge in
 
 | Direction | Counterpart | Mechanism | Selected by | Default |
 | --- | --- | --- | --- | --- |
-| Out | `wes-work-planning`, `warehouse-planning` | Kafka `warehouse.workforce.events` (`ShiftPlanCommitted`), through the transactional outbox | always (`KAFKA_BROKERS` required) | n/a: there is no log-only publisher |
+| Out | `wes-work-planning`, `warehouse-planning` | Kafka `warehouse.workforce.events` (`ShiftPlanCommitted`; plus `AssociateShiftStarted` and `AssociateShiftEnded`, [ADR 0046](../adr/0046-attendance-events-on-the-integration-topic.md)), through the transactional outbox | always (`KAFKA_BROKERS` required) | n/a: there is no log-only publisher |
 | Out | own analytics projector | Kafka `warehouse.workforce.analytics` (every domain event), through the outbox | always | n/a |
 | In (sync) | `fulfillment-execution` | `GET /capacity/{capability}` on every `CommitShiftPlan` ([ADR 0014](../adr/0014-installed-capacity-ceiling.md)) | `INSTALLED_CAPACITY_MODE=http` + `FULFILLMENT_EXECUTION_BASE_URL` | binary: `permissive` = **every commit fails with 503** (REST sync edge, out of scope of ADR 0038); Helm chart: `http` against `http://fulfillment-execution.<release namespace>.svc.cluster.local:80` (gap fix D24) |
 | In (sync) | `labor-performance` | `GET /task-types/{taskType}/performance` when `ProposePathPlan` has no caller rate ([ADR 0012](../adr/0012-measured-rate-feed-for-propose-path-plan.md)) | `LABOR_PERFORMANCE_MODE=http` + `LABOR_PERFORMANCE_BASE_URL` (REST rollback) | `kafka-cache`; `permissive` is a boot error |
@@ -37,7 +37,7 @@ edges are therefore live there.
 | | |
 | --- | --- |
 | **Topic** | `warehouse.workforce.events` |
-| **Event** | `com.warehouse.wes.workforce-management.shiftplan.ShiftPlanCommitted` — the only type on this topic |
+| **Event** | `com.warehouse.wes.workforce-management.shiftplan.ShiftPlanCommitted`; the topic also carries the two attendance types `...associate.AssociateShiftStarted` and `...associate.AssociateShiftEnded` ([ADR 0046](../adr/0046-attendance-events-on-the-integration-topic.md)) |
 | **Trigger** | a successful `CommitShiftPlan` |
 | **Fan-out** | **one message per `PathPlan` line** |
 | **Client** | `github.com/segmentio/kafka-go` |
@@ -150,8 +150,8 @@ kafka-console-consumer.sh \
 
 ## What is deliberately not published
 
-`LaborAssigned`, `LaborReassigned` and `PathUnderstaffed` never go on the
-integration topic; they reach only this service's own analytics topic. Since
+`LaborAssigned`, `LaborReassigned`, `PathUnderstaffed`, `AssociateCertified`
+and the two break events never go on the integration topic; they reach only this service's own analytics topic. Since
 [ADR 0034](../adr/0034-site-scoped-staffing-gap.md) the analytics
 `PathUnderstaffed` carries an optional `site_code` (additive, still `v1`):
 present when the gap was computed for one canonical site, absent when it was

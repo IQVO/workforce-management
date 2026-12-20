@@ -24,6 +24,13 @@ var ErrOnBreak = errors.New("associate is on break and cannot be assigned")
 // configured max-hours-per-shift limit.
 var ErrMaxHoursExceeded = errors.New("logging these hours would exceed the max hours per shift")
 
+// ErrInvalidHours is returned when the hours to log are negative or not a
+// number. Hours are worked time and only accrue: a negative amount (an
+// assignment interval measured against a clock that went backwards since the
+// assignment started) would lower hoursLogged and so hand the associate back
+// room under the max-hours cap, and a NaN would poison the total for good.
+var ErrInvalidHours = errors.New("hours to log must be a non-negative number")
+
 // ErrShiftEnded is returned when an operation is attempted on a shift that
 // has already ended.
 var ErrShiftEnded = errors.New("associate shift has already ended")
@@ -74,7 +81,7 @@ func NewAssociateShiftAtSite(associateId shared.AssociateId, certifications []sh
 		siteCode:       siteCode,
 		version:        1,
 	}
-	a.record(shared.NewAssociateShiftStarted(at, associateId, certifications))
+	a.record(shared.NewAssociateShiftStarted(at, associateId, certifications).AtSite(siteCode))
 	return a
 }
 
@@ -205,10 +212,15 @@ func (a *AssociateShift) CanBeAssigned() error {
 }
 
 // LogHours adds hours to the associate's total for this shift. It is
-// rejected if the addition would exceed maxHoursPerShift.
+// rejected with ErrInvalidHours if hours is negative or NaN, and with
+// ErrMaxHoursExceeded if the addition would exceed maxHoursPerShift. Nothing
+// changes on a rejection.
 func (a *AssociateShift) LogHours(hours float64, maxHoursPerShift float64) error {
 	if a.ended {
 		return ErrShiftEnded
+	}
+	if !(hours >= 0) { // NaN fails the comparison too
+		return ErrInvalidHours
 	}
 	if a.hoursLogged+hours > maxHoursPerShift {
 		return ErrMaxHoursExceeded
@@ -224,7 +236,7 @@ func (a *AssociateShift) EndShift(at time.Time) {
 		return
 	}
 	a.ended = true
-	a.record(shared.NewAssociateShiftEnded(at, a.associateId))
+	a.record(shared.NewAssociateShiftEnded(at, a.associateId).AtSite(a.siteCode))
 }
 
 func (a *AssociateShift) record(e shared.DomainEvent) {
