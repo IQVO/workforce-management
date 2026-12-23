@@ -593,3 +593,17 @@ func TestQualificationConsumer_WorksWithoutAnObserver(t *testing.T) {
 		t.Fatalf("rows %d, dead-lettered %d; want 1 and 1", len(h.copy.rows), len(h.dlq.written))
 	}
 }
+
+// The dead letters go to <topic>.dlq on the same brokers, written by the
+// consumer's own writer.
+func TestQualificationConsumer_DeadLettersToTheTopicsDlq(t *testing.T) {
+	c := NewQualificationConsumer([]string{"localhost:9092"}, QualificationTopic, "g", &usecases.RecordQualification{}, nil, nil)
+	defer func() { _ = c.Close() }()
+	w, ok := c.dlq.(*segmentio.Writer)
+	if !ok {
+		t.Fatalf("the dead-letter sink is a %T, want the kafka writer", c.dlq)
+	}
+	if w.Topic != "warehouse.workforce-scheduling.events.dlq" {
+		t.Fatalf("dead letters go to %q, want warehouse.workforce-scheduling.events.dlq", w.Topic)
+	}
+}

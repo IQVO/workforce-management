@@ -188,3 +188,38 @@ func TestRecordQualification_ALostRaceOnARevocationIsStaleNotTombstoned(t *testi
 		t.Fatalf("Execute = %q, %v; want %q", got, err, OutcomeStale)
 	}
 }
+
+// countingQualifications counts the writes the use case asks the store for.
+type countingQualifications struct {
+	*memory.QualificationRepo
+	saves int
+}
+
+func (c *countingQualifications) Save(ctx context.Context, r qualification.Record) (bool, error) {
+	c.saves++
+	return c.QualificationRepo.Save(ctx, r)
+}
+
+// A message the use case's own guard already knows to be stale never reaches
+// the store: no write, no lock on the row.
+func TestRecordQualification_AStaleMessageNeverWrites(t *testing.T) {
+	store := &countingQualifications{QualificationRepo: memory.NewQualificationRepo()}
+	uc := &RecordQualification{Qualifications: store, Processed: memory.NewProcessedEvents()}
+	ctx := context.Background()
+	for i, step := range []struct {
+		rec  qualification.Record
+		want string
+	}{
+		{qGrant(t, "pick", "2026-12-01", "", 4), OutcomeApplied},
+		{qGrant(t, "pick", "2026-12-01", "", 3), OutcomeStale},
+		{qGrant(t, "pick", "2026-12-01", "", 4), OutcomeStale},
+		{qRevoke(t, "pick", 2), OutcomeStale},
+	} {
+		if got, err := uc.Execute(ctx, string(rune('a'+i)), step.rec); err != nil || got != step.want {
+			t.Fatalf("step %d: %q, %v; want %q", i, got, err, step.want)
+		}
+	}
+	if store.saves != 1 {
+		t.Fatalf("the store was asked to write %d times, want 1 (only the applied message)", store.saves)
+	}
+}
