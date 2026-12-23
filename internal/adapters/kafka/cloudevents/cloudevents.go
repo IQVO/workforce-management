@@ -44,7 +44,14 @@ func Type(entity, eventName string) string {
 
 // DataSchema builds urn:warehouse:<repo>:<stream>:<EventName>:v<version>.
 func DataSchema(stream, eventName string, version int) string {
-	return fmt.Sprintf("urn:warehouse:%s:%s:%s:v%d", Repo, stream, eventName, version)
+	return ForeignDataSchema(Repo, stream, eventName, version)
+}
+
+// ForeignDataSchema builds the dataschema URN of an event another context
+// publishes, urn:warehouse:<repo>:<stream>:<EventName>:v<version>, so a consumer
+// checks the schema an event declares against the one it was written for.
+func ForeignDataSchema(repo, stream, eventName string, version int) string {
+	return fmt.Sprintf("urn:warehouse:%s:%s:%s:v%d", repo, stream, eventName, version)
 }
 
 // Spec describes one event occurrence to encode.

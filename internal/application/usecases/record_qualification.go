@@ -24,6 +24,12 @@ const (
 	// OutcomePoison: the message broke the published contract and was parked.
 	// It is set by the consumer, never by RecordQualification.
 	OutcomePoison = "poison"
+	// OutcomeRetried: applying the message failed for a reason that is not the
+	// message's fault (the database is unreachable, a timeout, a failover) and
+	// the consumer will try again. One count per failed attempt, so a blocked
+	// partition is visible. It is set by the consumer, never by
+	// RecordQualification.
+	OutcomeRetried = "retried"
 )
 
 // RecordQualification applies one QualificationGranted or QualificationRevoked

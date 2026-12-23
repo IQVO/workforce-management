@@ -134,6 +134,7 @@ func TestQualificationCopyOnRealPostgresAndKafka(t *testing.T) {
 	phaseQualificationSetup(t, s, brokers)
 	forklift := phaseGoldenMessages(t, brokers, db, golden)
 	phaseNoiseAndGate(t, s, brokers, db, golden, forklift)
+	phaseOnlyTheQualificationGroupCommits(t, brokers, "workforce-itest-qualifications")
 	phaseQualificationRestart(t, e, s, brokers, db, golden, forklift)
 }
 
@@ -210,6 +211,37 @@ func phaseNoiseAndGate(t *testing.T, s *service, brokers []string, db pgView, go
 	// The gate: the copy qualifies exact "pack" through the REST path, "Pack" does not.
 	s.call(http.MethodPost, "/associates/EMP-1042/assignments", `{"pathId":"PACK"}`, http.StatusCreated)
 	assertGateRefuses(t, s, "EMP-2000", "a qualification spelled Pack")
+}
+
+// phaseOnlyTheQualificationGroupCommits asks the broker which groups hold a
+// committed offset on the qualification topic: the group named by
+// QUALIFICATION_CONSUMER_GROUP does (the consumer joined it and committed what it
+// applied) and the labour-plan group, a different value, does not. A consumer
+// built with the wrong group would apply every message all the same, so only the
+// broker's own record of the groups can tell.
+func phaseOnlyTheQualificationGroupCommits(t *testing.T, brokers []string, qualificationGroup string) {
+	t.Helper()
+	labourGroup := os.Getenv("LABOUR_PLAN_CONSUMER_GROUP")
+	if labourGroup == "" || labourGroup == qualificationGroup {
+		t.Fatalf("the test needs two different groups, got labour-plan %q and qualification %q", labourGroup, qualificationGroup)
+	}
+	client := &kafkago.Client{Addr: kafkago.TCP(brokers...), Timeout: 10 * time.Second}
+	committed := func(group string) int64 {
+		resp, err := client.OffsetFetch(context.Background(), &kafkago.OffsetFetchRequest{GroupID: group, Topics: map[string][]int{topicQualification: {0}}})
+		if err != nil {
+			t.Fatalf("offset fetch for %s: %v", group, err)
+		}
+		for _, p := range resp.Topics[topicQualification] {
+			if p.Partition == 0 {
+				return p.CommittedOffset
+			}
+		}
+		return -1
+	}
+	waitFor(t, 60*time.Second, "the qualification group to hold a committed offset on its topic", func() bool { return committed(qualificationGroup) > 0 })
+	if got := committed(labourGroup); got > 0 {
+		t.Fatalf("the labour-plan group %q holds offset %d on %s: the qualification consumer joined the wrong group", labourGroup, got, topicQualification)
+	}
 }
 
 // phaseQualificationRestart restarts on the same group and database:

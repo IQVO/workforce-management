@@ -28,10 +28,24 @@ const QualificationTopic = "warehouse.workforce-scheduling.events"
 // consumed topic (<topic>.dlq), the convention of the fleet's durable consumers.
 const QualificationDLQTopicSuffix = ".dlq"
 
-// maxQualificationAttempts bounds the apply (claim + save, one unit of work):
-// 1 attempt plus 2 retries. Retrying the whole unit is safe because a failed
-// attempt rolls its claim back with it.
-const maxQualificationAttempts = 3
+// The backoff between two attempts to apply one message (claim + save, one unit
+// of work; retrying the whole unit is safe because a failed attempt rolls its
+// claim back with it). A failure that is not the message's fault (the database
+// is unreachable, a timeout, a failover) is retried for as long as the consumer
+// lives, never parked: a lost revocation would leave an associate qualified.
+// The wait grows from the initial interval to the cap and stays there.
+const (
+	qualificationRetryInitial = 500 * time.Millisecond
+	qualificationRetryMax     = 30 * time.Second
+)
+
+// The only dataschema version this consumer reads: a breaking change of the
+// producer is a new .v2 type with its own dataschema (its AsyncAPI), not a
+// mutation of this one.
+const (
+	qualificationSchemaVersion = 1
+	qualificationSchemaRepo    = "workforce-scheduling"
+)
 
 // qualificationData is the CloudEvents data of both qualification events
 // (workforce-scheduling ADR 0011 decision 13, snake_case). A revocation carries
@@ -60,7 +74,10 @@ type qualificationMessage struct {
 // the highest version per associate and name. A message that is not a valid
 // CloudEvents event or that breaks the published contract is dead-lettered to
 // <topic>.dlq, counted as poison and committed past: it never stops the loop
-// and never blocks the partition.
+// and never blocks the partition. A message the database could not take for a
+// reason of its own (it is down, slow or failing over) is NOT dead-lettered: it
+// is retried with a capped backoff and its offset stays uncommitted until it
+// is applied (ADR 0047).
 type QualificationConsumer struct {
 	// reader, when set, is used as-is (unit tests inject one); nil means Run
 	// builds the real reader, after the topic wait (ADR-0045).
@@ -70,6 +87,10 @@ type QualificationConsumer struct {
 	observer ports.QualificationObserver
 	logger   *slog.Logger
 	now      func() time.Time
+
+	// retryInitial and retryMax shape the backoff between two attempts to
+	// apply one message; tests shorten them.
+	retryInitial, retryMax time.Duration
 
 	lazy lazyReader // builds the real reader after the wait
 	wait topicWait  // ADR-0045: no group join before the topic exists
@@ -92,8 +113,13 @@ func newQualificationConsumer(reader labourPlanReader, dlq labourPlanDLQ, record
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &QualificationConsumer{reader: reader, dlq: dlq, record: record, observer: observer, logger: logger, now: time.Now}
+	return &QualificationConsumer{reader: reader, dlq: dlq, record: record, observer: observer, logger: logger, now: time.Now,
+		retryInitial: qualificationRetryInitial, retryMax: qualificationRetryMax}
 }
+
+// Group is the consumer group this consumer joins: the value of
+// QUALIFICATION_CONSUMER_GROUP it was built with.
+func (c *QualificationConsumer) Group() string { return c.lazy.groupID }
 
 // newQualificationDLQWriter builds the synchronous dead-letter writer with the
 // settings and reasons of the other consumers (auto-create the rarely written
@@ -161,10 +187,11 @@ func (c *QualificationConsumer) Close() error {
 }
 
 // handleFetched decodes msg once, ignores every other type, applies a
-// qualification event with bounded retry and commits the offset. A decode or
-// contract failure is dead-lettered at once (no retry can fix it); an apply
-// that keeps failing is dead-lettered after its retries, unless the failure is
-// only the shutdown cancelling ctx.
+// qualification event and commits the offset. A decode or contract failure, and
+// a write the store refuses because of the data (SQLSTATE class 22 or 23), is
+// dead-lettered at once: no retry can fix it. Any other apply failure is
+// retried until it succeeds or the consumer is stopped: it is never
+// dead-lettered and its offset is never committed before it is applied.
 func (c *QualificationConsumer) handleFetched(ctx context.Context, msg segmentio.Message) error {
 	ctx, span := startLabourPlanSpan(ctx, msg)
 	defer span.End()
@@ -201,21 +228,38 @@ func (c *QualificationConsumer) observeHandled(ctx context.Context, outcome stri
 	}
 }
 
-// recordWithRetry runs the claim + save unit of work up to
-// maxQualificationAttempts times with jittered backoff, bounded by ctx.
+// recordWithRetry runs the claim + save unit of work until it succeeds, with a
+// jittered backoff that grows to a cap, for as long as ctx lives. It gives up
+// at once, returning the error, only when no retry can help: the record breaks
+// the contract or the store refuses the data itself (isPermanentApply).
 func (c *QualificationConsumer) recordWithRetry(ctx context.Context, m qualificationMessage) (string, error) {
 	policy := backoff.NewExponentialBackOff(
-		backoff.WithInitialInterval(analyticsRetryInitialInterval),
-		backoff.WithMaxInterval(analyticsRetryMaxInterval),
+		backoff.WithInitialInterval(c.retryInitial),
+		backoff.WithMaxInterval(c.retryMax),
+		backoff.WithMaxElapsedTime(0), // never give up on a message the database merely could not take
 	)
-	bounded := backoff.WithContext(backoff.WithMaxRetries(policy, maxQualificationAttempts-1), ctx)
-	return backoff.RetryWithData(func() (string, error) {
+	attempt := 0
+	return backoff.RetryNotifyWithData(func() (string, error) {
+		attempt++
 		outcome, err := c.record.Execute(ctx, m.id, m.rec)
-		if errors.Is(err, qualification.ErrInvalidRecord) {
+		if err != nil && isPermanentApply(err) {
 			return "", backoff.Permanent(err)
 		}
 		return outcome, err
-	}, bounded)
+	}, backoff.WithContext(policy, ctx), func(err error, wait time.Duration) {
+		c.logger.WarnContext(ctx, "qualification: applying the message failed, retrying; the offset stays uncommitted",
+			"event_id", sanitizeLog(m.id), "attempt", attempt, "retry_in", wait, "error", sanitizeErr(err))
+		if c.observer != nil {
+			c.observer.MessageHandled(ctx, usecases.OutcomeRetried)
+		}
+	})
+}
+
+// isPermanentApply tells a failure that no retry can fix (the record breaks the
+// contract, or the store refused the data itself) from one that is the
+// environment's (connection, timeout, serialization, failover, anything else).
+func isPermanentApply(err error) bool {
+	return errors.Is(err, qualification.ErrInvalidRecord) || errors.Is(err, ports.ErrStoreRejected)
 }
 
 // deadLetterQualification records cause, writes the raw message (plus error
@@ -236,8 +280,10 @@ func (c *QualificationConsumer) deadLetterQualification(ctx context.Context, spa
 
 // decodeQualification decodes raw as a CloudEvents 1.0 event. Any other type is
 // returned as not relevant; a QualificationGranted or QualificationRevoked is
-// mapped to a validated qualification.Record. The qualification name is kept
-// exactly as published: never trimmed, never case-folded.
+// checked against the contract (the v1 dataschema of its own type, the subject
+// equal to the associate id) and mapped to a validated qualification.Record.
+// The qualification name is kept exactly as published: never trimmed, never
+// case-folded.
 func decodeQualification(raw []byte) (qualificationMessage, error) {
 	e, err := cloudevents.Decode(raw)
 	if err != nil {
@@ -250,6 +296,16 @@ func decodeQualification(raw []byte) (qualificationMessage, error) {
 	var d qualificationData
 	if err := e.DataAs(&d); err != nil {
 		return qualificationMessage{}, fmt.Errorf("%w: decode %s data: %w", qualification.ErrInvalidRecord, e.Type(), err)
+	}
+	eventName := "QualificationRevoked"
+	if granted {
+		eventName = "QualificationGranted"
+	}
+	if want := cloudevents.ForeignDataSchema(qualificationSchemaRepo, cloudevents.StreamEvents, eventName, qualificationSchemaVersion); e.DataSchema() != want {
+		return qualificationMessage{}, fmt.Errorf("%w: dataschema %q, want %q", qualification.ErrInvalidRecord, e.DataSchema(), want)
+	}
+	if e.Subject() != d.AssociateId {
+		return qualificationMessage{}, fmt.Errorf("%w: subject %q is not the associate id %q (the producer's ordering key)", qualification.ErrInvalidRecord, e.Subject(), d.AssociateId)
 	}
 	var rec qualification.Record
 	if granted {

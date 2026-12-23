@@ -1,17 +1,22 @@
 package kafka
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
+	"regexp"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	segmentio "github.com/segmentio/kafka-go"
 
+	"github.com/claudioed/workforce-management/internal/application/ports"
 	"github.com/claudioed/workforce-management/internal/application/usecases"
 	"github.com/claudioed/workforce-management/internal/domain/qualification"
 	"github.com/claudioed/workforce-management/internal/domain/shared"
@@ -22,7 +27,14 @@ import (
 type fakeQualificationCopy struct {
 	rows    map[qualification.Key]qualification.Record
 	saveErr error
-	saves   int
+	// failFirst, when positive, makes only the first failFirst saves fail with
+	// saveErr: the database comes back after that many attempts.
+	failFirst int
+	// unchanged makes every save a no-op the store's guard refused (a lost race).
+	unchanged bool
+	// beforeSave, when set, runs at the start of every save with its number.
+	beforeSave func(n int)
+	saves      int
 }
 
 func (f *fakeQualificationCopy) Find(_ context.Context, key qualification.Key) (qualification.Record, bool, error) {
@@ -32,8 +44,14 @@ func (f *fakeQualificationCopy) Find(_ context.Context, key qualification.Key) (
 
 func (f *fakeQualificationCopy) Save(_ context.Context, r qualification.Record) (bool, error) {
 	f.saves++
-	if f.saveErr != nil {
+	if f.beforeSave != nil {
+		f.beforeSave(f.saves)
+	}
+	if f.saveErr != nil && (f.failFirst == 0 || f.saves <= f.failFirst) {
 		return false, f.saveErr
+	}
+	if f.unchanged {
+		return false, nil
 	}
 	if stored, ok := f.rows[r.Key]; ok && !r.Supersedes(stored, ok) {
 		return false, nil
@@ -85,7 +103,18 @@ func newQualificationHarness(t *testing.T) *qualificationHarness {
 	record := &usecases.RecordQualification{Qualifications: h.copy, Processed: claims, UnitOfWork: fakeUnitOfWork{claims: claims}}
 	h.consumer = newQualificationConsumer(h.reader, h.dlq, record, h.observer, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	h.consumer.now = func() time.Time { return applyInstant }
+	h.consumer.retryInitial, h.consumer.retryMax = time.Millisecond, 2*time.Millisecond
 	return h
+}
+
+// handleWithin is handle under a deadline, so a consumer that retries a message
+// it should have parked (or parks one it should have retried) fails by name
+// instead of hanging the package.
+func (h *qualificationHarness) handleWithin(t *testing.T, raw []byte) error {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	return h.consumer.handleFetched(ctx, qualificationMessageOf(raw))
 }
 
 func (h *qualificationHarness) handle(t *testing.T, raw []byte) {
@@ -113,6 +142,22 @@ func edited(t *testing.T, raw []byte, edit func(ev, data map[string]any)) []byte
 		t.Fatal(err)
 	}
 	return out
+}
+
+// rawName replaces the qualification of a golden event by bytes JSON would not
+// let a Go string carry: json.Marshal turns them into U+FFFD, so the value is
+// spliced into the encoded message as text.
+func rawName(t *testing.T, raw []byte, name string) []byte {
+	t.Helper()
+	marked := edited(t, raw, func(_, d map[string]any) { d["qualification"] = "@@NAME@@" })
+	return bytes.Replace(marked, []byte("@@NAME@@"), []byte(name), 1)
+}
+
+// withAssociate gives a golden event another associate id, the subject
+// following it, so only the id's own shape is in question.
+func withAssociate(t *testing.T, raw []byte, id string) []byte {
+	t.Helper()
+	return edited(t, raw, func(ev, d map[string]any) { ev["subject"] = id; d["associate_id"] = id })
 }
 
 func withID(id string, version int) func(ev, data map[string]any) {
@@ -276,6 +321,45 @@ func TestQualificationConsumer_DeadLettersPoisonMessages(t *testing.T) {
 		"undecodable data":         edited(t, g, func(_, d map[string]any) { d["version"] = "two" }),
 		"revoke without name":      edited(t, rev, func(_, d map[string]any) { delete(d, "qualification") }),
 		"revoke at version 0":      edited(t, rev, func(_, d map[string]any) { d["version"] = 0 }),
+
+		// The shapes of a name and of an associate id: 1-64 bytes of text, no
+		// control character, nothing that decodes to U+FFFD. Each is parked at once.
+		"name of 65 bytes":                edited(t, g, func(_, d map[string]any) { d["qualification"] = strings.Repeat("n", 65) }),
+		"name of 100000 bytes":            edited(t, g, func(_, d map[string]any) { d["qualification"] = strings.Repeat("n", 100000) }),
+		"name with a TAB":                 edited(t, g, func(_, d map[string]any) { d["qualification"] = "fork\tlift" }),
+		"name with a NUL":                 edited(t, g, func(_, d map[string]any) { d["qualification"] = "fork\x00lift" }),
+		"name with a C1 control":          edited(t, g, func(_, d map[string]any) { d["qualification"] = "fork\u0085lift" }),
+		"name with U+FFFD":                edited(t, g, func(_, d map[string]any) { d["qualification"] = "fork\ufffdlift" }),
+		"name with a lone surrogate":      rawName(t, g, `fork\ud800lift`),
+		"name with an invalid UTF-8 byte": rawName(t, g, "fork\xfflift"),
+		"associate of 65 bytes":           withAssociate(t, g, strings.Repeat("a", 65)),
+		"associate with a control":        withAssociate(t, g, "EMP\x071042"),
+		"associate with U+FFFD":           withAssociate(t, g, "EMP\ufffd1042"),
+		"revoked name with a TAB":         edited(t, rev, func(_, d map[string]any) { d["qualification"] = "fork\tlift" }),
+		"revoked associate of 65 bytes":   withAssociate(t, rev, strings.Repeat("a", 65)),
+		"version above the column":        edited(t, g, func(_, d map[string]any) { d["version"] = 1 << 31 }),
+
+		// The envelope's own claims: the v1 dataschema of this type, and a subject
+		// equal to the associate id (the producer's ordering key).
+		"dataschema v2": edited(t, g, func(ev, _ map[string]any) {
+			ev["dataschema"] = "urn:warehouse:workforce-scheduling:events:QualificationGranted:v2"
+		}),
+		"foreign dataschema": edited(t, g, func(ev, _ map[string]any) {
+			ev["dataschema"] = "urn:warehouse:somebody-else:events:QualificationGranted:v1"
+		}),
+		"other stream dataschema": edited(t, g, func(ev, _ map[string]any) {
+			ev["dataschema"] = "urn:warehouse:workforce-scheduling:analytics:QualificationGranted:v1"
+		}),
+		"the other event's dataschema": edited(t, g, func(ev, _ map[string]any) {
+			ev["dataschema"] = "urn:warehouse:workforce-scheduling:events:QualificationRevoked:v1"
+		}),
+		"revoked with granted's schema": edited(t, rev, func(ev, _ map[string]any) {
+			ev["dataschema"] = "urn:warehouse:workforce-scheduling:events:QualificationGranted:v1"
+		}),
+		"no dataschema":                edited(t, g, func(ev, _ map[string]any) { delete(ev, "dataschema") }),
+		"subject is another associate": edited(t, g, func(ev, _ map[string]any) { ev["subject"] = "EMP-9999" }),
+		"revoked subject differs":      edited(t, rev, func(ev, _ map[string]any) { ev["subject"] = "EMP-9999" }),
+		"no subject":                   edited(t, g, func(ev, _ map[string]any) { delete(ev, "subject") }),
 	}
 	for name, raw := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -318,13 +402,136 @@ func TestQualificationConsumer_PoisonDoesNotBlockTheNextMessage(t *testing.T) {
 	}
 }
 
-func TestQualificationConsumer_ApplyFailureIsRetriedThenDeadLettered(t *testing.T) {
+// A database blip never loses a fact: the apply keeps failing with a
+// connection error for ten attempts and in all that time nothing is
+// dead-lettered and the offset is not committed; when the database is back the
+// message is applied exactly once and only then committed.
+func TestQualificationConsumer_ADatabaseBlipIsRetriedNeverDeadLettered(t *testing.T) {
+	_, _, _, revoked := qualificationGoldens(t)
+	h := newQualificationHarness(t)
+	h.copy.saveErr, h.copy.failFirst = errors.New("write tcp 10.0.0.1:5432: connection reset by peer"), 10
+	h.copy.beforeSave = func(n int) {
+		if len(h.dlq.written) != 0 || len(h.reader.committed) != 0 {
+			t.Errorf("before attempt %d: dead-lettered %d, committed %d; want neither while the database is down", n, len(h.dlq.written), len(h.reader.committed))
+		}
+	}
+	if err := h.handleWithin(t, revoked); err != nil {
+		t.Fatalf("handleFetched = %v, want the message applied once the database is back", err)
+	}
+	if h.copy.saves != 11 || len(h.dlq.written) != 0 || len(h.reader.committed) != 1 {
+		t.Fatalf("saves %d, dead-lettered %d, committed %d; want 11, 0, 1", h.copy.saves, len(h.dlq.written), len(h.reader.committed))
+	}
+	if got := h.copy.rows[key("Pick-Ünï")]; !got.Revoked || got.Version != 5 {
+		t.Fatalf("the revocation was lost: copy holds %+v", got)
+	}
+	want := append(slices.Repeat([]string{usecases.OutcomeRetried}, 10), usecases.OutcomeTombstoned)
+	if !slices.Equal(h.observer.outcomes, want) {
+		t.Fatalf("outcomes %v, want ten retries and the revocation tombstoned", h.observer.outcomes)
+	}
+}
+
+// The wait between attempts is capped, so a long outage does not stretch the
+// recovery of a message without bound.
+func TestQualificationConsumer_TheRetryWaitGrowsToItsCap(t *testing.T) {
 	g, _, _, _ := qualificationGoldens(t)
 	h := newQualificationHarness(t)
-	h.copy.saveErr = errors.New("postgres down")
+	var lines strings.Builder
+	h.consumer.logger = slog.New(slog.NewTextHandler(&lines, nil))
+	h.consumer.retryInitial, h.consumer.retryMax = 4*time.Millisecond, 8*time.Millisecond
+	h.copy.saveErr, h.copy.failFirst = errors.New("timeout"), 8
+	if err := h.handleWithin(t, g); err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(lines.String(), "applying the message failed, retrying"); n != 8 {
+		t.Fatalf("logged %d retries, want 8:\n%s", n, lines.String())
+	}
+	for _, l := range strings.Split(lines.String(), "\n") {
+		if m := regexp.MustCompile(`retry_in=(\S+)`).FindStringSubmatch(l); m != nil {
+			if d, err := time.ParseDuration(m[1]); err != nil || d > 12*time.Millisecond { // the cap plus the jitter
+				t.Errorf("waited %s before a retry, want at most the 8ms cap plus jitter", m[1])
+			}
+		}
+	}
+}
+
+// What the data itself caused, said by the store, is parked at once, never retried.
+func TestQualificationConsumer_AStoreRefusalIsDeadLetteredAtOnce(t *testing.T) {
+	g, _, _, _ := qualificationGoldens(t)
+	h := newQualificationHarness(t)
+	h.copy.saveErr = fmt.Errorf("%w: new row violates check constraint", ports.ErrStoreRejected)
+	if err := h.handleWithin(t, g); err != nil {
+		t.Fatalf("handleFetched = %v, want the message parked", err)
+	}
+	if h.copy.saves != 1 || len(h.dlq.written) != 1 || len(h.reader.committed) != 1 {
+		t.Fatalf("saves %d, dead-lettered %d, committed %d; want 1, 1, 1", h.copy.saves, len(h.dlq.written), len(h.reader.committed))
+	}
+	if !slices.Equal(h.observer.outcomes, []string{usecases.OutcomePoison}) {
+		t.Fatalf("outcomes %v, want [poison]", h.observer.outcomes)
+	}
+}
+
+// A record that breaks the contract is never retried: the use case refuses it
+// before claiming anything, and the consumer gives up on the first answer.
+func TestQualificationConsumer_AnInvalidRecordIsNotRetried(t *testing.T) {
+	h := newQualificationHarness(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	bad := qualificationMessage{id: "evt-bad", rec: qualification.Record{Key: key("pick"), ValidFrom: "2026-12-01", Version: 0}, relevant: true}
+	if _, err := h.consumer.recordWithRetry(ctx, bad); !errors.Is(err, qualification.ErrInvalidRecord) {
+		t.Fatalf("recordWithRetry = %v, want ErrInvalidRecord (not the deadline)", err)
+	}
+	if h.copy.saves != 0 || len(h.observer.outcomes) != 0 {
+		t.Fatalf("saves %d, outcomes %v; want it refused at once, no retry counted", h.copy.saves, h.observer.outcomes)
+	}
+}
+
+// Stopping the consumer in the middle of a long outage ends the retries without
+// a dead letter and without a commit: the message is redelivered on the next start.
+func TestQualificationConsumer_AStopDuringAnOutageEndsTheRetries(t *testing.T) {
+	g, _, _, _ := qualificationGoldens(t)
+	h := newQualificationHarness(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	h.copy.saveErr = errors.New("connection refused")
+	h.copy.beforeSave = func(n int) {
+		if n == 3 {
+			cancel()
+		}
+	}
+	err := h.consumer.handleFetched(ctx, qualificationMessageOf(g))
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("handleFetched = %v, want context.Canceled", err)
+	}
+	if len(h.dlq.written) != 0 || len(h.reader.committed) != 0 {
+		t.Fatalf("dead-lettered %d, committed %d; want neither", len(h.dlq.written), len(h.reader.committed))
+	}
+	if h.copy.saves > 4 {
+		t.Fatalf("saves %d: the retries went on after the stop", h.copy.saves)
+	}
+}
+
+// A write the store's guard turned into a no-op (a lost race) is stale: counted
+// as such and it does not stamp the last-applied gauge.
+func TestQualificationConsumer_ALostRaceIsStaleAndStampsNothing(t *testing.T) {
+	g, _, _, _ := qualificationGoldens(t)
+	h := newQualificationHarness(t)
+	h.copy.unchanged = true
 	h.handle(t, g)
-	if h.copy.saves != maxQualificationAttempts || len(h.dlq.written) != 1 || len(h.reader.committed) != 1 {
-		t.Fatalf("saves %d, dead-lettered %d, committed %d; want %d, 1, 1", h.copy.saves, len(h.dlq.written), len(h.reader.committed), maxQualificationAttempts)
+	if !slices.Equal(h.observer.outcomes, []string{usecases.OutcomeStale}) || len(h.observer.applied) != 0 {
+		t.Fatalf("outcomes %v, stamps %d; want [stale] and no stamp", h.observer.outcomes, len(h.observer.applied))
+	}
+	if len(h.reader.committed) != 1 {
+		t.Fatalf("committed %d, want the stale message committed past", len(h.reader.committed))
+	}
+}
+
+// The consumer joins the group it was built with: the operator's value, not
+// another consumer's.
+func TestQualificationConsumer_JoinsTheGroupItWasBuiltWith(t *testing.T) {
+	c := NewQualificationConsumer([]string{"localhost:9092"}, QualificationTopic, "workforce-qualifications-itest", &usecases.RecordQualification{}, nil, nil)
+	defer func() { _ = c.Close() }()
+	if got := c.Group(); got != "workforce-qualifications-itest" {
+		t.Fatalf("Group() = %q, want the group it was built with", got)
 	}
 }
 
