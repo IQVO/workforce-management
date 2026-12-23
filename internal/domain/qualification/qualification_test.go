@@ -3,6 +3,7 @@ package qualification
 import (
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -220,5 +221,70 @@ func TestEvaluateAnExactRecordThatHoldsQualifiesWhateverFollowsIt(t *testing.T) 
 		if got := Evaluate(records, "pick", "2026-12-15"); !got.Qualifies {
 			t.Fatalf("Evaluate(%v) = %+v, want it to qualify", records, got)
 		}
+	}
+}
+
+// shapes lists what a name and an associate id may and may not be: 1-64 bytes
+// of text, no control character, nothing that decodes to U+FFFD. The bound is
+// in BYTES (the producer's CHECK on octet_length), not runes.
+var identifierShapes = []struct {
+	label string
+	value string
+	ok    bool
+}{
+	{"one byte", "p", true},
+	{"64 ASCII bytes", strings.Repeat("a", 64), true},
+	{"65 ASCII bytes", strings.Repeat("a", 65), false},
+	{"empty", "", false},
+	{"64 bytes of 2-byte runes", strings.Repeat("é", 32), true},
+	{"66 bytes in 33 runes", strings.Repeat("é", 33), false},
+	{"non-ASCII text", "Pick-Ünï", true},
+	{"NFD text is its own name", "cafe\u0301", true},
+	{"space is text", " pick", true},
+	{"NUL", "fork\x00lift", false},
+	{"TAB", "fork\tlift", false},
+	{"newline", "fork\nlift", false},
+	{"DEL", "fork\x7flift", false},
+	{"C1 control NEL", "fork\u0085lift", false},
+	{"U+FFFD itself", "fork\ufffdlift", false},
+	{"a malformed byte", "fork\xfflift", false},
+	{"a truncated multi-byte rune", "fork\xc3", false},
+}
+
+func TestNamesAndAssociatesHaveTheProducersShape(t *testing.T) {
+	for _, s := range identifierShapes {
+		_, nameErr := NewGrant("EMP-1", s.value, "2026-12-01", "", 2)
+		_, revokeErr := NewRevocation("EMP-1", s.value, 2)
+		_, assocErr := NewGrant(s.value, "pick", "2026-12-01", "", 2)
+		_, assocRevokeErr := NewRevocation(s.value, "pick", 2)
+		for what, err := range map[string]error{"name in a grant": nameErr, "name in a revocation": revokeErr, "associate in a grant": assocErr, "associate in a revocation": assocRevokeErr} {
+			if s.ok && err != nil {
+				t.Errorf("%s as %s: err = %v, want accepted", s.label, what, err)
+			}
+			if !s.ok && !errors.Is(err, ErrInvalidRecord) {
+				t.Errorf("%s as %s: err = %v, want ErrInvalidRecord", s.label, what, err)
+			}
+		}
+	}
+}
+
+func TestAnAcceptedNameIsKeptByteForByte(t *testing.T) {
+	for _, s := range identifierShapes {
+		if !s.ok {
+			continue
+		}
+		r, err := NewGrant("EMP-1", s.value, "2026-12-01", "", 2)
+		if err != nil || r.Key.Name != s.value {
+			t.Errorf("%s: name %q, err %v; want it unchanged", s.label, r.Key.Name, err)
+		}
+	}
+}
+
+func TestTheLargestVersionTheColumnHoldsIsTheLastValidOne(t *testing.T) {
+	if _, err := NewGrant("EMP-1", "pick", "2026-12-01", "", MaxVersion); err != nil {
+		t.Errorf("version %d refused: %v", MaxVersion, err)
+	}
+	if _, err := NewRevocation("EMP-1", "pick", MaxVersion+1); !errors.Is(err, ErrInvalidRecord) {
+		t.Errorf("version %d: err = %v, want ErrInvalidRecord", MaxVersion+1, err)
 	}
 }

@@ -3,8 +3,10 @@ package postgres
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/claudioed/workforce-management/internal/application/ports"
@@ -58,9 +60,11 @@ func (r *QualificationRepo) Find(ctx context.Context, key qualification.Key) (qu
 // Save upserts rec. The WHERE clause is the version guard of ADR 0047 enforced
 // in the store: an existing row is replaced only by a strictly greater
 // version, so an equal or older write is a no-op even when two writers race
-// past the use case's own check.
-func (r *QualificationRepo) Save(ctx context.Context, rec qualification.Record) error {
-	_, err := querierFrom(ctx, r.pool).Exec(ctx, `
+// past the use case's own check; changed is false then (no row was written).
+// A refusal by the data itself (SQLSTATE class 22 or 23) wraps
+// ports.ErrStoreRejected.
+func (r *QualificationRepo) Save(ctx context.Context, rec qualification.Record) (bool, error) {
+	tag, err := querierFrom(ctx, r.pool).Exec(ctx, `
 		INSERT INTO associate_qualifications (associate_id, name, valid_from, valid_until, version, revoked)
 		VALUES ($1, $2, NULLIF($3::text, '')::date, NULLIF($4::text, '')::date, $5, $6)
 		ON CONFLICT (associate_id, name) DO UPDATE SET
@@ -71,6 +75,22 @@ func (r *QualificationRepo) Save(ctx context.Context, rec qualification.Record) 
 			updated_at = now()
 		WHERE associate_qualifications.version < EXCLUDED.version
 	`, string(rec.Key.AssociateId), rec.Key.Name, string(rec.ValidFrom), string(rec.ValidUntil), rec.Version, rec.Revoked)
+	if err != nil {
+		return false, classifyStoreError(err)
+	}
+	return tag.RowsAffected() > 0, nil
+}
+
+// classifyStoreError marks an error the data caused (SQLSTATE class 22, data
+// exception, or 23, integrity constraint violation) with ports.ErrStoreRejected
+// so the consumer parks the message at once. Any other error is returned as is:
+// a lost connection, a timeout or a failover is transient and the message must
+// be retried, never parked.
+func classifyStoreError(err error) error {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && len(pgErr.Code) >= 2 && (pgErr.Code[:2] == "22" || pgErr.Code[:2] == "23") {
+		return fmt.Errorf("%w: %w", ports.ErrStoreRejected, err)
+	}
 	return err
 }
 
@@ -117,7 +137,7 @@ func (c *QualificationConsumedEvents) MarkProcessed(ctx context.Context, eventId
 		`INSERT INTO qualification_consumed_events (event_id) VALUES ($1) ON CONFLICT (event_id) DO NOTHING`,
 		eventId)
 	if err != nil {
-		return false, err
+		return false, classifyStoreError(err)
 	}
 	return tag.RowsAffected() > 0, nil
 }

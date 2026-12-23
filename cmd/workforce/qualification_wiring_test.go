@@ -14,7 +14,9 @@ type stubQualificationCopy struct{}
 func (stubQualificationCopy) Find(context.Context, qualification.Key) (qualification.Record, bool, error) {
 	return qualification.Record{}, false, nil
 }
-func (stubQualificationCopy) Save(context.Context, qualification.Record) error { return nil }
+func (stubQualificationCopy) Save(context.Context, qualification.Record) (bool, error) {
+	return false, nil
+}
 func (stubQualificationCopy) ListByAssociate(context.Context, shared.AssociateId) ([]qualification.Record, error) {
 	return nil, nil
 }

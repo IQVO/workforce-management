@@ -64,8 +64,15 @@ func (uc *RecordQualification) Execute(ctx context.Context, eventId string, r qu
 			outcome = OutcomeStale
 			return nil
 		}
-		if err := uc.Qualifications.Save(ctx, r); err != nil {
+		changed, err := uc.Qualifications.Save(ctx, r)
+		if err != nil {
 			return err
+		}
+		if !changed {
+			// The store's own guard refused it: another writer committed a
+			// greater version between the Find above and this Save.
+			outcome = OutcomeStale
+			return nil
 		}
 		outcome = OutcomeApplied
 		if r.Revoked && !found {

@@ -67,7 +67,7 @@ func (g *gateFixture) hold(t *testing.T, name, from, until string, version int) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := g.copyRepo.Save(context.Background(), r); err != nil {
+	if _, err := g.copyRepo.Save(context.Background(), r); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -143,7 +143,7 @@ func TestAssignLabor_ARevokedQualificationDoesNotQualify(t *testing.T) {
 	g := newGateFixture(t)
 	g.hold(t, "pick", "2026-12-01", "", 2)
 	rev, _ := qualification.NewRevocation("assoc-1", "pick", 3)
-	if err := g.copyRepo.Save(context.Background(), rev); err != nil {
+	if _, err := g.copyRepo.Save(context.Background(), rev); err != nil {
 		t.Fatal(err)
 	}
 	if err := g.assign("PICK"); !errors.Is(err, assignment.ErrCertificationRequired) {
@@ -157,7 +157,7 @@ func TestAssignLabor_ARevokedQualificationDoesNotQualify(t *testing.T) {
 func TestAssignLabor_AQualificationOfAnotherAssociateDoesNotQualify(t *testing.T) {
 	g := newGateFixture(t)
 	other, _ := qualification.NewGrant("assoc-2", "pick", "2026-12-01", "", 2)
-	if err := g.copyRepo.Save(context.Background(), other); err != nil {
+	if _, err := g.copyRepo.Save(context.Background(), other); err != nil {
 		t.Fatal(err)
 	}
 	if err := g.assign("PICK"); !errors.Is(err, assignment.ErrCertificationRequired) {

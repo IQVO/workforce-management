@@ -16,10 +16,12 @@ type QualificationCopy interface {
 	// Find returns the stored row for key; found is false (with a nil error)
 	// when none has been received for it.
 	Find(ctx context.Context, key qualification.Key) (rec qualification.Record, found bool, err error)
-	// Save stores r, joining the UnitOfWork bound to ctx when there is one.
-	// The store enforces the version guard again (a stored row is replaced
-	// only by a greater version), so a concurrent older write never wins.
-	Save(ctx context.Context, r qualification.Record) error
+	// Save stores r, joining the UnitOfWork bound to ctx when there is one,
+	// and reports whether the row changed. The store enforces the version
+	// guard again (a stored row is replaced only by a greater version), so a
+	// concurrent older write never wins: it returns changed=false and the
+	// caller counts the message as stale, not as applied.
+	Save(ctx context.Context, r qualification.Record) (changed bool, err error)
 	// ListByAssociate returns every row held for the associate, revocations
 	// (tombstones) included, in no promised order. An associate with none
 	// yields an empty slice and a nil error.

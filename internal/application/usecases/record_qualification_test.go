@@ -30,6 +30,7 @@ func qRevoke(t *testing.T, name string, version int) qualification.Record {
 type failingQualifications struct {
 	*memory.QualificationRepo
 	findErr, saveErr error
+	lostRace         bool
 }
 
 func (f failingQualifications) Find(ctx context.Context, key qualification.Key) (qualification.Record, bool, error) {
@@ -39,9 +40,14 @@ func (f failingQualifications) Find(ctx context.Context, key qualification.Key) 
 	return f.QualificationRepo.Find(ctx, key)
 }
 
-func (f failingQualifications) Save(ctx context.Context, r qualification.Record) error {
+func (f failingQualifications) Save(ctx context.Context, r qualification.Record) (bool, error) {
 	if f.saveErr != nil {
-		return f.saveErr
+		return false, f.saveErr
+	}
+	if f.lostRace {
+		// A writer that committed a greater version between this use case's Find
+		// and its Save: the store's own guard turns the write into a no-op.
+		return false, nil
 	}
 	return f.QualificationRepo.Save(ctx, r)
 }
@@ -157,5 +163,28 @@ func TestRecordQualification_FailuresRollTheScopeBack(t *testing.T) {
 				t.Fatalf("rolled back %d scopes, want 1", uow.rolledBack)
 			}
 		})
+	}
+}
+
+// A writer that commits a greater version between this message's Find and its
+// Save makes the store's guard refuse the write: the message is stale, never
+// applied, so the counters and the last-applied gauge do not over-count.
+func TestRecordQualification_ALostRaceIsStaleNotApplied(t *testing.T) {
+	store := failingQualifications{QualificationRepo: memory.NewQualificationRepo(), lostRace: true}
+	uc := &RecordQualification{Qualifications: store, Processed: memory.NewProcessedEvents(), UnitOfWork: &recordingUnitOfWork{}}
+	got, err := uc.Execute(context.Background(), "evt-race", qGrant(t, "pick", "2026-12-01", "", 2))
+	if err != nil || got != OutcomeStale {
+		t.Fatalf("Execute = %q, %v; want %q (the store reported the row unchanged)", got, err, OutcomeStale)
+	}
+	if got, err := uc.Execute(context.Background(), "evt-race", qGrant(t, "pick", "2026-12-01", "", 2)); err != nil || got != OutcomeDuplicate {
+		t.Fatalf("the id stays claimed after a lost race: %q, %v", got, err)
+	}
+}
+
+func TestRecordQualification_ALostRaceOnARevocationIsStaleNotTombstoned(t *testing.T) {
+	store := failingQualifications{QualificationRepo: memory.NewQualificationRepo(), lostRace: true}
+	uc := &RecordQualification{Qualifications: store, Processed: memory.NewProcessedEvents()}
+	if got, err := uc.Execute(context.Background(), "evt-race", qRevoke(t, "pick", 2)); err != nil || got != OutcomeStale {
+		t.Fatalf("Execute = %q, %v; want %q", got, err, OutcomeStale)
 	}
 }

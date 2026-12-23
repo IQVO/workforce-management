@@ -10,16 +10,28 @@ package qualification
 import (
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/claudioed/workforce-management/internal/domain/shared"
 )
 
-// ErrInvalidRecord marks a record that breaks the published contract: a missing
-// associate or name, a version below 1, a grant without a first day, an
-// inverted window, or a revocation that carries a window. It is a
-// deterministic failure: the same message can never become valid.
+// MaxIdentifierBytes bounds an associate id and a qualification name: the
+// producer's own limit (workforce-scheduling ADR 0011, a CHECK on octet_length),
+// kept in this context's table as well.
+const MaxIdentifierBytes = 64
+
+// MaxVersion is the largest version the copy stores (an INTEGER column).
+const MaxVersion = math.MaxInt32
+
+// ErrInvalidRecord marks a record that breaks the published contract: an
+// associate or name that is not 1-64 bytes of text without a control character,
+// a version outside 1..MaxVersion, a grant without a first day, an inverted
+// window, or a revocation that carries a window. It is a deterministic
+// failure: the same message can never become valid.
 var ErrInvalidRecord = errors.New("invalid qualification record")
 
 // Day is a calendar day, YYYY-MM-DD, with no time and no zone. The producer
@@ -90,17 +102,38 @@ func NewRevocation(associateId, name string, version int) (Record, error) {
 	return r, r.Validate()
 }
 
+// validIdentifier is the shape of an associate id and of a qualification name:
+// 1 to MaxIdentifierBytes bytes of valid UTF-8 with no control character. A
+// rune that decodes to U+FFFD is refused whether the text carried that very
+// character or an invalid byte (a JSON decoder turns a lone surrogate or a
+// malformed byte into U+FFFD, so the stored name would no longer be what was
+// published). Nothing is trimmed or folded: what passes is stored as is.
+func validIdentifier(s string) bool {
+	if len(s) < 1 || len(s) > MaxIdentifierBytes {
+		return false
+	}
+	for _, r := range s {
+		if r == utf8.RuneError || unicode.IsControl(r) {
+			return false
+		}
+	}
+	return true
+}
+
 // Validate checks the rules this context relies on. Every failure wraps
-// ErrInvalidRecord. The name is checked for presence only: its bytes are kept
-// as published.
+// ErrInvalidRecord. A name is compared and stored byte for byte, so it is
+// checked for its shape only (validIdentifier), never normalised.
 func (r Record) Validate() error {
 	// An if chain rather than a switch: the mutation gate reads coverage per
 	// block and a case line has none.
-	if r.Key.AssociateId == "" || r.Key.Name == "" {
-		return fmt.Errorf("%w: associate and qualification name are required", ErrInvalidRecord)
+	if !validIdentifier(string(r.Key.AssociateId)) {
+		return fmt.Errorf("%w: the associate id must be 1-%d bytes of text without a control character or U+FFFD", ErrInvalidRecord, MaxIdentifierBytes)
 	}
-	if r.Version < 1 {
-		return fmt.Errorf("%w: version %d is below 1", ErrInvalidRecord, r.Version)
+	if !validIdentifier(r.Key.Name) {
+		return fmt.Errorf("%w: the qualification name must be 1-%d bytes of text without a control character or U+FFFD", ErrInvalidRecord, MaxIdentifierBytes)
+	}
+	if r.Version < 1 || r.Version > MaxVersion {
+		return fmt.Errorf("%w: version %d is outside 1..%d", ErrInvalidRecord, r.Version, MaxVersion)
 	}
 	if r.Revoked {
 		if r.ValidFrom != "" || r.ValidUntil != "" {

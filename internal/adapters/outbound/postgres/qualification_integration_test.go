@@ -5,15 +5,19 @@ package postgres
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/claudioed/workforce-management/internal/application/ports"
 	"github.com/claudioed/workforce-management/internal/domain/qualification"
 )
 
@@ -81,8 +85,12 @@ func TestQualificationRepo_SaveAppliesOnlyAGreaterVersion(t *testing.T) {
 		{"grant at the revoke's version", grantRec(t, "EMP-1042", "forklift", "2026-12-01", "", 5), revokeRec(t, "EMP-1042", "forklift", 5)},
 		{"grant after the revoke", grantRec(t, "EMP-1042", "forklift", "2026-12-09", "2026-12-10", 6), grantRec(t, "EMP-1042", "forklift", "2026-12-09", "2026-12-10", 6)},
 	} {
-		if err := repo.Save(ctx, step.save); err != nil {
+		changed, err := repo.Save(ctx, step.save)
+		if err != nil {
 			t.Fatalf("%s: Save: %v", step.label, err)
+		}
+		if changed != (step.want == step.save) {
+			t.Fatalf("%s: Save reported changed=%v, want %v (the row changes exactly when the write wins)", step.label, changed, step.want == step.save)
 		}
 		got, found, err := repo.Find(ctx, key)
 		if err != nil || !found || got != step.want {
@@ -96,10 +104,10 @@ func TestQualificationRepo_SaveAppliesOnlyAGreaterVersion(t *testing.T) {
 func TestQualificationRepo_ATombstoneRefusesAnOlderGrant(t *testing.T) {
 	repo := qualificationPool(t)
 	ctx := context.Background()
-	if err := repo.Save(ctx, revokeRec(t, "EMP-1", "pick", 5)); err != nil {
+	if _, err := repo.Save(ctx, revokeRec(t, "EMP-1", "pick", 5)); err != nil {
 		t.Fatal(err)
 	}
-	if err := repo.Save(ctx, grantRec(t, "EMP-1", "pick", "2026-12-01", "", 3)); err != nil {
+	if _, err := repo.Save(ctx, grantRec(t, "EMP-1", "pick", "2026-12-01", "", 3)); err != nil {
 		t.Fatal(err)
 	}
 	got, _, _ := repo.Find(ctx, qualification.Key{AssociateId: "EMP-1", Name: "pick"})
@@ -117,14 +125,14 @@ func TestQualificationRepo_KeysAreExactAndListedInByteOrder(t *testing.T) {
 	ctx := context.Background()
 	names := []string{"pick", "Pick", "PICK", "pick ", " pick", "caf\u00e9", "cafe\u0301", "b1", "B2", "a1", "Z9", "\u00e91"}
 	for i, name := range names {
-		if err := repo.Save(ctx, grantRec(t, "EMP-1", name, "2026-12-01", "", 2+i)); err != nil {
+		if _, err := repo.Save(ctx, grantRec(t, "EMP-1", name, "2026-12-01", "", 2+i)); err != nil {
 			t.Fatalf("Save %q: %v", name, err)
 		}
 	}
-	if err := repo.Save(ctx, grantRec(t, "EMP-2", "pick", "2026-12-01", "", 2)); err != nil {
+	if _, err := repo.Save(ctx, grantRec(t, "EMP-2", "pick", "2026-12-01", "", 2)); err != nil {
 		t.Fatal(err)
 	}
-	if err := repo.Save(ctx, grantRec(t, "emp-1", "pick", "2026-12-01", "", 2)); err != nil {
+	if _, err := repo.Save(ctx, grantRec(t, "emp-1", "pick", "2026-12-01", "", 2)); err != nil {
 		t.Fatal(err)
 	}
 	got, err := repo.ListByAssociate(ctx, "EMP-1")
@@ -183,12 +191,35 @@ func TestAssociateQualificationsConstraintsRefuseBrokenRows(t *testing.T) {
 		"version zero":                    `INSERT INTO associate_qualifications (associate_id, name, valid_from, version, revoked) VALUES ('a', 'x', '2026-12-02', 0, false)`,
 		"an empty name":                   `INSERT INTO associate_qualifications (associate_id, name, valid_from, version, revoked) VALUES ('a', '', '2026-12-02', 2, false)`,
 		"an empty associate":              `INSERT INTO associate_qualifications (associate_id, name, valid_from, version, revoked) VALUES ('', 'x', '2026-12-02', 2, false)`,
+		"a 65-byte name":                  `INSERT INTO associate_qualifications (associate_id, name, valid_from, version, revoked) VALUES ('a', repeat('n', 65), '2026-12-02', 2, false)`,
+		"a 65-byte associate id":          `INSERT INTO associate_qualifications (associate_id, name, valid_from, version, revoked) VALUES (repeat('a', 65), 'x', '2026-12-02', 2, false)`,
+		"a 33-rune, 66-byte name":         `INSERT INTO associate_qualifications (associate_id, name, valid_from, version, revoked) VALUES ('a', repeat('é', 33), '2026-12-02', 2, false)`,
+		"a 66-byte associate id":          `INSERT INTO associate_qualifications (associate_id, name, valid_from, version, revoked) VALUES (repeat('é', 33), 'x', '2026-12-02', 2, false)`,
 	}
 	for label, stmt := range cases {
 		if _, err := pool.Exec(ctx, stmt); err == nil {
 			t.Errorf("%s: the insert was accepted", label)
-			_, _ = pool.Exec(ctx, "DELETE FROM associate_qualifications")
+			clearCopy(t)
 		}
+	}
+	// The longest the producer allows still fits, in bytes: 64 ASCII, and 32
+	// two-byte runes.
+	for _, ok := range []string{
+		`INSERT INTO associate_qualifications (associate_id, name, valid_from, version, revoked) VALUES (repeat('a', 64), repeat('n', 64), '2026-12-02', 2, false)`,
+		`INSERT INTO associate_qualifications (associate_id, name, valid_from, version, revoked) VALUES (repeat('é', 32), repeat('é', 32), '2026-12-02', 3, false)`,
+	} {
+		if _, err := pool.Exec(ctx, ok); err != nil {
+			t.Errorf("a 64-byte key was refused: %v", err)
+		}
+	}
+	clearCopy(t)
+}
+
+// clearCopy empties the copy between the raw-SQL cases of one test.
+func clearCopy(t *testing.T) {
+	t.Helper()
+	if _, err := testPool(t).Exec(context.Background(), "TRUNCATE associate_qualifications"); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -205,7 +236,7 @@ func TestQualificationRepo_RacingWritersLeaveTheHighestVersion(t *testing.T) {
 	}
 	errs := make(chan error, writers) // buffered: no writer can block past the test's end
 	for _, rec := range recs {
-		go func() { errs <- repo.Save(ctx, rec) }()
+		go func() { _, err := repo.Save(ctx, rec); errs <- err }()
 	}
 	for range writers {
 		if err := <-errs; err != nil {
@@ -232,7 +263,7 @@ func TestQualificationConsumedEvents_ClaimRollsBackWithTheUnitOfWork(t *testing.
 		if isNew, err := claims.MarkProcessed(ctx, "evt-1"); err != nil || !isNew {
 			t.Fatalf("first claim = %v, %v", isNew, err)
 		}
-		if err := repo.Save(ctx, rec); err != nil {
+		if _, err := repo.Save(ctx, rec); err != nil {
 			t.Fatal(err)
 		}
 		return boom
@@ -266,6 +297,11 @@ func TestQualificationMigrationDownAndUpAgain(t *testing.T) {
 			t.Fatalf("after %s the qualification tables present = %v, want %v", name, present, wantPresent)
 		}
 	}
+	// up, down, up: the re-created table carries its CHECKs again.
+	if _, err := pool.Exec(ctx, `INSERT INTO associate_qualifications (associate_id, name, valid_from, version, revoked) VALUES ('a', repeat('n', 65), '2026-12-02', 2, false)`); err == nil {
+		t.Error("after up, down, up a 65-byte name is accepted")
+		clearCopy(t)
+	}
 }
 
 func runMigrationFile(t *testing.T, ctx context.Context, pool *pgxpool.Pool, path string) {
@@ -286,4 +322,145 @@ func tablesPresent(t *testing.T, ctx context.Context, pool *pgxpool.Pool) bool {
 		t.Fatal(err)
 	}
 	return n == 2
+}
+
+// A rejection by the data itself carries ports.ErrStoreRejected (the consumer
+// parks it at once); a failure that is not the data's fault does not (it is
+// retried). These run against the real server: the SQLSTATEs are Postgres's.
+func TestQualificationRepo_ClassifiesWhatTheStoreRefuses(t *testing.T) {
+	repo := qualificationPool(t)
+	claims := NewQualificationConsumedEvents(mainPool)
+	ctx := context.Background()
+	long := qualification.Record{Key: qualification.Key{AssociateId: "EMP-1", Name: strings.Repeat("n", 65)}, ValidFrom: "2026-12-01", Version: 2}
+	nul := qualification.Record{Key: qualification.Key{AssociateId: "EMP-1", Name: "fork\x00lift"}, ValidFrom: "2026-12-01", Version: 2}
+	big := qualification.Record{Key: qualification.Key{AssociateId: "EMP-1", Name: "pick"}, ValidFrom: "2026-12-01", Version: 1 << 31}
+	for label, rec := range map[string]qualification.Record{"a 65-byte name (23514)": long, "a NUL in the name (22021)": nul, "a version above INTEGER (22003)": big} {
+		if _, err := repo.Save(ctx, rec); !errors.Is(err, ports.ErrStoreRejected) {
+			t.Errorf("%s: Save err = %v, want ports.ErrStoreRejected", label, err)
+		}
+	}
+	if _, err := claims.MarkProcessed(ctx, "evt\x00nul"); !errors.Is(err, ports.ErrStoreRejected) {
+		t.Errorf("a NUL in the event id: MarkProcessed err = %v, want ports.ErrStoreRejected", err)
+	}
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := repo.Save(cancelled, grantRec(t, "EMP-1", "pick", "2026-12-01", "", 2)); err == nil || errors.Is(err, ports.ErrStoreRejected) {
+		t.Errorf("a cancelled context: Save err = %v, want a transient error that is not ErrStoreRejected", err)
+	}
+	if _, err := claims.MarkProcessed(cancelled, "evt-ok"); err == nil || errors.Is(err, ports.ErrStoreRejected) {
+		t.Errorf("a cancelled context: MarkProcessed err = %v, want a transient error that is not ErrStoreRejected", err)
+	}
+}
+
+// Two transactions race on one key, deterministically: A inserts version 3 and
+// holds its transaction open; B saves version 2 and blocks on A's row; A commits
+// only once Postgres reports B waiting on a lock. B's write is then refused by
+// the store's own guard, so Save reports changed=false and the row stays at 3.
+func TestQualificationRepo_ASaveThatLosesTheRaceReportsNoChange(t *testing.T) {
+	repo := qualificationPool(t)
+	uow := NewUnitOfWork(mainPool)
+	ctx := context.Background()
+	key := qualification.Key{AssociateId: "EMP-RACE", Name: "pick"}
+	recA := grantRec(t, "EMP-RACE", "pick", "2026-12-01", "", 3)
+	recB := grantRec(t, "EMP-RACE", "pick", "2026-01-01", "2026-01-02", 2)
+	aInserted, release := make(chan struct{}), make(chan struct{})
+	aDone, bDone := make(chan error, 1), make(chan error, 1)
+	var bChanged bool
+	go func() {
+		aDone <- uow.Execute(ctx, func(ctx context.Context) error {
+			if changed, err := repo.Save(ctx, recA); err != nil || !changed {
+				return fmt.Errorf("A: changed=%v err=%v", changed, err)
+			}
+			close(aInserted)
+			<-release
+			return nil
+		})
+	}()
+	select {
+	case <-aInserted:
+	case err := <-aDone:
+		t.Fatalf("A ended before inserting: %v", err)
+	case <-time.After(30 * time.Second):
+		t.Fatal("A never inserted")
+	}
+	go func() {
+		bDone <- uow.Execute(ctx, func(ctx context.Context) error {
+			changed, err := repo.Save(ctx, recB)
+			bChanged = changed
+			return err
+		})
+	}()
+	waitUntil(t, 30*time.Second, "B to wait on A's row lock", func() bool {
+		var n int
+		if err := mainPool.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock'`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n > 0
+	})
+	close(release)
+	for _, c := range []chan error{aDone, bDone} {
+		select {
+		case err := <-c:
+			if err != nil {
+				t.Fatal(err)
+			}
+		case <-time.After(30 * time.Second):
+			t.Fatal("a transaction never finished")
+		}
+	}
+	if bChanged {
+		t.Error("B (version 2) reported changed=true although A's version 3 won")
+	}
+	if got, _, _ := repo.Find(ctx, key); got.Version != 3 {
+		t.Errorf("the row holds version %d, want 3", got.Version)
+	}
+}
+
+// waitUntil polls cond until it holds or the deadline passes; nothing sleeps
+// for a fixed time and hopes.
+func waitUntil(t *testing.T, within time.Duration, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(within)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// The column types of the copy are pinned: a day is a DATE (a timestamptz day
+// moves with the session's time zone) and the instants carry their zone.
+func TestQualificationColumnTypesArePinned(t *testing.T) {
+	pool := testPool(t)
+	rows, err := pool.Query(context.Background(), `SELECT table_name||'.'||column_name, data_type FROM information_schema.columns
+		WHERE table_name IN ('associate_qualifications','qualification_consumed_events')`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	got := map[string]string{}
+	for rows.Next() {
+		var k, v string
+		if err := rows.Scan(&k, &v); err != nil {
+			t.Fatal(err)
+		}
+		got[k] = v
+	}
+	want := map[string]string{
+		"associate_qualifications.associate_id": "text", "associate_qualifications.name": "text",
+		"associate_qualifications.valid_from": "date", "associate_qualifications.valid_until": "date",
+		"associate_qualifications.version": "integer", "associate_qualifications.revoked": "boolean",
+		"associate_qualifications.updated_at":        "timestamp with time zone",
+		"qualification_consumed_events.event_id":     "text",
+		"qualification_consumed_events.processed_at": "timestamp with time zone",
+	}
+	for k, w := range want {
+		if got[k] != w {
+			t.Errorf("%s is %q, want %q", k, got[k], w)
+		}
+	}
+	if len(got) != len(want) {
+		t.Errorf("columns %v, want exactly %v", got, want)
+	}
 }

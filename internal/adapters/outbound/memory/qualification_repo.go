@@ -31,15 +31,17 @@ func (r *QualificationRepo) Find(_ context.Context, key qualification.Key) (qual
 	return rec, ok, nil
 }
 
-// Save stores rec unless a row with an equal or greater version is stored.
-func (r *QualificationRepo) Save(_ context.Context, rec qualification.Record) error {
+// Save stores rec unless a row with an equal or greater version is stored, and
+// reports whether it did.
+func (r *QualificationRepo) Save(_ context.Context, rec qualification.Record) (bool, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	stored, ok := r.rows[rec.Key]
-	if rec.Supersedes(stored, ok) {
-		r.rows[rec.Key] = rec
+	if !rec.Supersedes(stored, ok) {
+		return false, nil
 	}
-	return nil
+	r.rows[rec.Key] = rec
+	return true, nil
 }
 
 // ListByAssociate returns every row held for the associate.

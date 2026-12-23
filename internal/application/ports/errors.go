@@ -14,6 +14,13 @@ var ErrNotFound = errors.New("not found")
 // the same in-memory aggregate blindly.
 var ErrConcurrentModification = errors.New("aggregate was concurrently modified; reload and retry")
 
+// ErrStoreRejected marks a write the store refused because of the data itself:
+// a data exception or a constraint violation (SQLSTATE class 22 or 23). The
+// same input can never succeed, so a consumer parks the message at once; every
+// other store error (connection, timeout, serialization, failover) is
+// transient and is retried, never parked.
+var ErrStoreRejected = errors.New("the store rejected the data")
+
 // ErrMeasuredRateUnavailable is returned by a MeasuredRateClient
 // implementation for every failure mode a caller cannot usefully act on
 // differently: an unreachable labor-performance, a malformed response, or

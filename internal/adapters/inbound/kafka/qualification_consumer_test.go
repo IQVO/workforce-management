@@ -30,15 +30,16 @@ func (f *fakeQualificationCopy) Find(_ context.Context, key qualification.Key) (
 	return r, ok, nil
 }
 
-func (f *fakeQualificationCopy) Save(_ context.Context, r qualification.Record) error {
+func (f *fakeQualificationCopy) Save(_ context.Context, r qualification.Record) (bool, error) {
 	f.saves++
 	if f.saveErr != nil {
-		return f.saveErr
+		return false, f.saveErr
 	}
-	if stored, ok := f.rows[r.Key]; !ok || r.Supersedes(stored, ok) {
-		f.rows[r.Key] = r
+	if stored, ok := f.rows[r.Key]; ok && !r.Supersedes(stored, ok) {
+		return false, nil
 	}
-	return nil
+	f.rows[r.Key] = r
+	return true, nil
 }
 
 func (f *fakeQualificationCopy) ListByAssociate(_ context.Context, id shared.AssociateId) ([]qualification.Record, error) {
