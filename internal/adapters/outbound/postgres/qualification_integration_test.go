@@ -259,12 +259,15 @@ func TestQualificationConsumedEvents_ClaimRollsBackWithTheUnitOfWork(t *testing.
 	boom := errors.New("boom")
 	rec := grantRec(t, "EMP-1", "pick", "2026-12-01", "", 2)
 
+	// Failures inside the callback are returned, never t.Fatal'd: a Goexit in the
+	// middle of the transaction would leave its connection checked out and every
+	// later test waiting for the pool.
 	err := uow.Execute(ctx, func(ctx context.Context) error {
 		if isNew, err := claims.MarkProcessed(ctx, "evt-1"); err != nil || !isNew {
-			t.Fatalf("first claim = %v, %v", isNew, err)
+			return fmt.Errorf("first claim = %v, %v", isNew, err)
 		}
 		if _, err := repo.Save(ctx, rec); err != nil {
-			t.Fatal(err)
+			return err
 		}
 		return boom
 	})

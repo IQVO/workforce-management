@@ -114,7 +114,7 @@ func newQualificationHarness(t *testing.T) *qualificationHarness {
 // instead of hanging the package.
 func (h *qualificationHarness) handleWithin(t *testing.T, raw []byte) error {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	return h.consumer.handleFetched(ctx, qualificationMessageOf(raw))
 }
@@ -476,7 +476,7 @@ func TestQualificationConsumer_AStoreRefusalIsDeadLetteredAtOnce(t *testing.T) {
 // before claiming anything, and the consumer gives up on the first answer.
 func TestQualificationConsumer_AnInvalidRecordIsNotRetried(t *testing.T) {
 	h := newQualificationHarness(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	bad := qualificationMessage{id: "evt-bad", rec: qualification.Record{Key: key("pick"), ValidFrom: "2026-12-01", Version: 0}, relevant: true}
 	if _, err := h.consumer.recordWithRetry(ctx, bad); !errors.Is(err, qualification.ErrInvalidRecord) {
