@@ -3,9 +3,12 @@ package usecases
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/claudioed/workforce-management/internal/application/ports"
 	"github.com/claudioed/workforce-management/internal/domain/assignment"
+	"github.com/claudioed/workforce-management/internal/domain/associate"
+	"github.com/claudioed/workforce-management/internal/domain/qualification"
 	"github.com/claudioed/workforce-management/internal/domain/shared"
 )
 
@@ -25,6 +28,11 @@ import (
 // family, so all three require certification "pick" — an exact raw-id
 // match here would reject a certified associate over a case variant or
 // zone suffix (the 2026-10 ADR-conformance fix; see ADR-0009's amendment).
+//
+// During the strangler window of ADR 0047 the associate qualifies when EITHER
+// the legacy certification list holds that string OR the local copy of
+// workforce-scheduling's qualification events holds a non-revoked qualification
+// named exactly that string whose window contains the day of the clock.
 type AssignLabor struct {
 	Associates       ports.AssociateRepo
 	Assignments      ports.AssignmentRepo
@@ -36,6 +44,13 @@ type AssignLabor struct {
 	// pathId-as-certification convention, which is the in-memory test
 	// configuration's behaviour.
 	Catalogue ports.PathCatalogue
+	// Qualifications is the local copy of workforce-scheduling's qualification
+	// events (ADR 0047), consulted only when the legacy list does not qualify
+	// the associate. Optional: nil keeps the legacy list as the only source.
+	Qualifications ports.QualificationCopy
+	// QualificationObserver makes the gate's source and a case-only mismatch
+	// visible (ADR 0047). Optional: nil means "not observed".
+	QualificationObserver ports.QualificationObserver
 	// Metrics records every attempt on the workforce.labor_assignments
 	// counter (ADR-0015 Tier 2). Optional: nil means "not instrumented".
 	Metrics ports.LaborMetrics
@@ -84,8 +99,11 @@ func (uc *AssignLabor) ExecuteInitiatedBy(ctx context.Context, associateId share
 		return nil, err
 	}
 
-	requiredCert := requiredCertification(uc.Catalogue, pathId)
-	hasCert := shift.HasCertification(requiredCert)
+	now := uc.Clock.Now()
+	hasCert, err := uc.holdsRequiredQualification(ctx, shift, requiredCertification(uc.Catalogue, pathId), now)
+	if err != nil {
+		return nil, err
+	}
 
 	la, err := uc.Assignments.FindByAssociateID(ctx, associateId)
 	if err != nil {
@@ -95,7 +113,6 @@ func (uc *AssignLabor) ExecuteInitiatedBy(ctx context.Context, associateId share
 		la = assignment.NewLaborAssignment(associateId)
 	}
 
-	now := uc.Clock.Now()
 	priorHistoryLen := len(la.History())
 	if err := la.AssignBy(pathId, hasCert, now, initiator); err != nil {
 		return nil, err
@@ -125,4 +142,50 @@ func (uc *AssignLabor) ExecuteInitiatedBy(ctx context.Context, associateId share
 		return nil, err
 	}
 	return la, nil
+}
+
+// The sides of the strangler union that can decide the gate (ADR 0047).
+const (
+	// GateSourceLegacy: the associate's own certification list held the string.
+	GateSourceLegacy = "legacy"
+	// GateSourceCopy: only the local copy of the qualification events did.
+	GateSourceCopy = "copy"
+	// GateSourceNone: neither did, and the assignment is refused.
+	GateSourceNone = "none"
+)
+
+// holdsRequiredQualification is the gate: the union of the legacy
+// certification list (today's behaviour, unchanged, and asked first) and the
+// local copy of workforce-scheduling's qualifications, judged on the UTC day
+// of now. The copy is read only when the legacy list does not qualify the
+// associate, and a failed read is an error, never a silent refusal or grant.
+func (uc *AssignLabor) holdsRequiredQualification(ctx context.Context, shift *associate.AssociateShift, required shared.Certification, now time.Time) (bool, error) {
+	if shift.HasCertification(required) {
+		uc.observeGate(ctx, GateSourceLegacy)
+		return true, nil
+	}
+	if uc.Qualifications == nil {
+		uc.observeGate(ctx, GateSourceNone)
+		return false, nil
+	}
+	held, err := uc.Qualifications.ListByAssociate(ctx, shift.AssociateId())
+	if err != nil {
+		return false, err
+	}
+	decision := qualification.Evaluate(held, string(required), qualification.DayOf(now))
+	if decision.Qualifies {
+		uc.observeGate(ctx, GateSourceCopy)
+		return true, nil
+	}
+	if len(decision.CaseVariants) > 0 && uc.QualificationObserver != nil {
+		uc.QualificationObserver.CaseMismatch(ctx, shift.AssociateId(), string(required), decision.CaseVariants)
+	}
+	uc.observeGate(ctx, GateSourceNone)
+	return false, nil
+}
+
+func (uc *AssignLabor) observeGate(ctx context.Context, source string) {
+	if uc.QualificationObserver != nil {
+		uc.QualificationObserver.GateSource(ctx, source)
+	}
 }
