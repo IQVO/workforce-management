@@ -207,9 +207,13 @@ func TestAssociateQualificationsConstraintsRefuseBrokenRows(t *testing.T) {
 	for _, ok := range []string{
 		`INSERT INTO associate_qualifications (associate_id, name, valid_from, version, revoked) VALUES (repeat('a', 64), repeat('n', 64), '2026-12-02', 2, false)`,
 		`INSERT INTO associate_qualifications (associate_id, name, valid_from, version, revoked) VALUES (repeat('é', 32), repeat('é', 32), '2026-12-02', 3, false)`,
+		// A window may end the day it starts, and may be open; a tombstone carries none.
+		`INSERT INTO associate_qualifications (associate_id, name, valid_from, valid_until, version, revoked) VALUES ('a', 'one-day', '2026-12-02', '2026-12-02', 2, false)`,
+		`INSERT INTO associate_qualifications (associate_id, name, valid_from, version, revoked) VALUES ('a', 'open', '2026-12-02', 2, false)`,
+		`INSERT INTO associate_qualifications (associate_id, name, version, revoked) VALUES ('a', 'tombstone', 2, true)`,
 	} {
 		if _, err := pool.Exec(ctx, ok); err != nil {
-			t.Errorf("a 64-byte key was refused: %v", err)
+			t.Errorf("a row the contract allows was refused (%.60s): %v", ok, err)
 		}
 	}
 	clearCopy(t)
