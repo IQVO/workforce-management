@@ -264,7 +264,7 @@ func TestQualificationConsumedEvents_ClaimRollsBackWithTheUnitOfWork(t *testing.
 	// later test waiting for the pool.
 	err := uow.Execute(ctx, func(ctx context.Context) error {
 		if isNew, err := claims.MarkProcessed(ctx, "evt-1"); err != nil || !isNew {
-			return fmt.Errorf("first claim = %v, %v", isNew, err)
+			return fmt.Errorf("first claim = %v: %w", isNew, err)
 		}
 		if _, err := repo.Save(ctx, rec); err != nil {
 			return err
@@ -372,7 +372,7 @@ func TestQualificationRepo_ASaveThatLosesTheRaceReportsNoChange(t *testing.T) {
 	go func() {
 		aDone <- uow.Execute(ctx, func(ctx context.Context) error {
 			if changed, err := repo.Save(ctx, recA); err != nil || !changed {
-				return fmt.Errorf("A: changed=%v err=%v", changed, err)
+				return fmt.Errorf("A: changed=%v: %w", changed, err)
 			}
 			close(aInserted)
 			<-release
