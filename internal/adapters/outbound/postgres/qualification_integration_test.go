@@ -197,9 +197,15 @@ func TestQualificationRepo_RacingWritersLeaveTheHighestVersion(t *testing.T) {
 	repo := qualificationPool(t)
 	ctx := context.Background()
 	const writers = 12
-	errs := make(chan error, writers)
+	// Records are built here, on the test goroutine: a failure inside a writer
+	// goroutine must come back as an error, never as a Fatal off the test goroutine.
+	recs := make([]qualification.Record, 0, writers)
 	for v := 2; v < 2+writers; v++ {
-		go func() { errs <- repo.Save(ctx, grantRec(t, "EMP-1", "pick", "2026-12-01", "", v)) }()
+		recs = append(recs, grantRec(t, "EMP-1", "pick", "2026-12-01", "", v))
+	}
+	errs := make(chan error, writers) // buffered: no writer can block past the test's end
+	for _, rec := range recs {
+		go func() { errs <- repo.Save(ctx, rec) }()
 	}
 	for range writers {
 		if err := <-errs; err != nil {
