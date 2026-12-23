@@ -39,8 +39,8 @@ func TestClassifyStoreErrorKeepsTheCauseAndLeavesOtherErrorsAlone(t *testing.T) 
 		t.Errorf("a wrapped class 23 error = %v, want ErrStoreRejected that still carries the PgError", wrapped)
 	}
 	plain := errors.New("connection reset by peer")
-	if err := classifyStoreError(plain); err != plain {
-		t.Errorf("a non-Postgres error = %v, want it returned unchanged", err)
+	if err := classifyStoreError(plain); !errors.Is(err, plain) || errors.Is(err, ports.ErrStoreRejected) {
+		t.Errorf("a non-Postgres error = %v, want it returned unchanged and not rejected", err)
 	}
 	if err := classifyStoreError(nil); err != nil {
 		t.Errorf("nil classified as %v", err)

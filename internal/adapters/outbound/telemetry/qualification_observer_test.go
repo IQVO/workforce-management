@@ -178,11 +178,12 @@ func TestQualificationObserverLogsNamesWithoutControlCharacters(t *testing.T) {
 }
 
 func TestSanitizeLogDropsEveryControlRuneAndKeepsText(t *testing.T) {
-	for in, want := range map[string]string{
-		"plain": "plain", "Pick-Ünï": "Pick-Ünï", "a\r\nb": "ab", "a\tb": "ab", "a\x00b": "ab", "a\x7fb": "ab", "a\u0085b": "ab", " pick ": " pick ", "": "",
+	for _, c := range []struct{ in, want string }{
+		{"plain", "plain"}, {"Pick-Ünï", "Pick-Ünï"}, {"a\r\nb", "ab"}, {"a\tb", "ab"}, {"a\x00b", "ab"}, {"a\x7fb", "ab"}, {"a\u0085b", "ab"},
+		{" pick ", " pick "}, {"", ""},
 	} {
-		if got := sanitizeLog(in); got != want {
-			t.Errorf("sanitizeLog(%q) = %q, want %q", in, got, want)
+		if got := sanitizeLog(c.in); got != c.want {
+			t.Errorf("sanitizeLog(%q) = %q, want %q", c.in, got, c.want)
 		}
 	}
 }
