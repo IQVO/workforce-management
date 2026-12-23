@@ -79,6 +79,8 @@ type recordingQualificationObserver struct {
 func (o *recordingQualificationObserver) CaseMismatch(context.Context, shared.AssociateId, string, []string) {
 }
 func (o *recordingQualificationObserver) GateSource(context.Context, string) {}
+func (o *recordingQualificationObserver) CopyReadFailed(context.Context, shared.AssociateId, error) {
+}
 func (o *recordingQualificationObserver) MessageHandled(_ context.Context, outcome string) {
 	o.outcomes = append(o.outcomes, outcome)
 }

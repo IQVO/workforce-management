@@ -53,9 +53,13 @@ func ParseDay(s string) (Day, error) {
 	return Day(s), nil
 }
 
-// DayOf is the UTC calendar day of t. The producer judges a window against the
-// UTC day of its clock (its ADR 0010 decision 8) and this context's gate does
-// the same, so both sides agree around midnight.
+// DayOf is the UTC calendar day of t. It is an INTERIM reading: the producer
+// states the days of a window as the site's local dates, but the AssignLabor
+// gate has neither the shift's date nor the site's zone yet, so it asks about
+// the UTC day of its clock. The two differ by the site's offset, in hours, on
+// the day a window starts or ends (ADR 0047). The gate takes the shift's local
+// date from the scheduled-shift and site-zone copy later; this function then
+// stops being what the gate asks.
 func DayOf(t time.Time) Day { return Day(t.UTC().Format(dayLayout)) }
 
 // Key identifies one row of the copy. Name is the qualification exactly as

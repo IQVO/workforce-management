@@ -24,6 +24,7 @@ func (stubQualificationCopy) ListByAssociate(context.Context, shared.AssociateId
 type stubObserver struct{}
 
 func (stubObserver) CaseMismatch(context.Context, shared.AssociateId, string, []string) {}
+func (stubObserver) CopyReadFailed(context.Context, shared.AssociateId, error)          {}
 func (stubObserver) GateSource(context.Context, string)                                 {}
 func (stubObserver) MessageHandled(context.Context, string)                             {}
 func (stubObserver) Applied(context.Context, time.Time)                                 {}

@@ -21,9 +21,10 @@ type countingObserver struct{ mismatches int }
 func (o *countingObserver) CaseMismatch(context.Context, shared.AssociateId, string, []string) {
 	o.mismatches++
 }
-func (o *countingObserver) GateSource(context.Context, string)     {}
-func (o *countingObserver) MessageHandled(context.Context, string) {}
-func (o *countingObserver) Applied(context.Context, time.Time)     {}
+func (o *countingObserver) CopyReadFailed(context.Context, shared.AssociateId, error) {}
+func (o *countingObserver) GateSource(context.Context, string)                        {}
+func (o *countingObserver) MessageHandled(context.Context, string)                    {}
+func (o *countingObserver) Applied(context.Context, time.Time)                        {}
 
 // realCatalogue holds the five path families the fleet's catalogue declares.
 func realCatalogue() *pathcatalog.Catalogue {

@@ -37,11 +37,17 @@ type QualificationObserver interface {
 	// never changes the decision; it makes a grant spelled "Pick" visible
 	// where the gate needs "pick".
 	CaseMismatch(ctx context.Context, associateId shared.AssociateId, required string, held []string)
+	// CopyReadFailed reports that the gate could not read the associate's rows
+	// of the copy but did not need them (the legacy list qualified the
+	// associate), so the decision stands and only this report says the copy is
+	// unreadable. It is the only trace of a broken copy during the window.
+	CopyReadFailed(ctx context.Context, associateId shared.AssociateId, err error)
 	// GateSource records which side of the union decided an AssignLabor gate:
 	// "legacy", "copy" or "none".
 	GateSource(ctx context.Context, source string)
 	// MessageHandled records the outcome of one consumed message: "applied",
-	// "duplicate", "stale", "tombstoned" or "poison".
+	// "duplicate", "stale", "tombstoned", "poison", or "retried" (one per
+	// failed attempt the consumer will repeat).
 	MessageHandled(ctx context.Context, outcome string)
 	// Applied records the instant a message last changed the copy.
 	Applied(ctx context.Context, at time.Time)

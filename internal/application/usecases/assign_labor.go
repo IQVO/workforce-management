@@ -32,7 +32,9 @@ import (
 // During the strangler window of ADR 0047 the associate qualifies when EITHER
 // the legacy certification list holds that string OR the local copy of
 // workforce-scheduling's qualification events holds a non-revoked qualification
-// named exactly that string whose window contains the UTC day of the clock.
+// named exactly that string whose window contains the UTC day of the clock (an
+// interim limit: the producer's days are the site's local dates and this gate has
+// neither the shift's date nor the site's zone yet, see ADR 0047).
 type AssignLabor struct {
 	Associates       ports.AssociateRepo
 	Assignments      ports.AssignmentRepo
@@ -173,6 +175,11 @@ func (uc *AssignLabor) holdsRequiredQualification(ctx context.Context, shift *as
 		held, err := uc.Qualifications.ListByAssociate(ctx, shift.AssociateId())
 		if err != nil && !legacy {
 			return false, err
+		}
+		if err != nil && uc.QualificationObserver != nil {
+			// The legacy list qualifies the associate, so the decision stands;
+			// only this report tells that the copy cannot be read.
+			uc.QualificationObserver.CopyReadFailed(ctx, shift.AssociateId(), err)
 		}
 		decision = qualification.Evaluate(held, string(required), qualification.DayOf(now))
 	}

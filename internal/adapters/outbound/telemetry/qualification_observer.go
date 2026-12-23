@@ -28,6 +28,9 @@ const (
 	QualificationCaseMismatchName = "qualification_case_mismatch_total"
 	// QualificationMessagesName counts consumed messages by outcome.
 	QualificationMessagesName = "qualification_copy_messages_total"
+	// QualificationCopyReadFailuresName counts gate evaluations whose read of
+	// the copy failed while the legacy list decided anyway.
+	QualificationCopyReadFailuresName = "qualification_copy_read_failures_total"
 	// QualificationGateName counts AssignLabor gate decisions by source.
 	QualificationGateName = "qualification_gate_total"
 	// QualificationLastAppliedName is the Unix time of the last message that
@@ -46,6 +49,7 @@ type QualificationObserver struct {
 	logger      *slog.Logger
 	mismatch    metric.Int64Counter
 	messages    metric.Int64Counter
+	readFailed  metric.Int64Counter
 	gate        metric.Int64Counter
 	lastApplied atomic.Int64
 	registered  metric.Registration
@@ -68,8 +72,13 @@ func NewQualificationObserver(logger *slog.Logger) (*QualificationObserver, erro
 		return nil, err
 	}
 	if o.messages, err = meter.Int64Counter(QualificationMessagesName,
-		metric.WithDescription("Qualification events consumed from workforce-scheduling, by outcome (applied, duplicate, stale, tombstoned, poison)."),
+		metric.WithDescription("Qualification events consumed from workforce-scheduling, by outcome (applied, duplicate, stale, tombstoned, poison, retried)."),
 		metric.WithUnit("{message}")); err != nil {
+		return nil, err
+	}
+	if o.readFailed, err = meter.Int64Counter(QualificationCopyReadFailuresName,
+		metric.WithDescription("AssignLabor gate evaluations whose read of the qualification copy failed while the legacy certification list decided anyway."),
+		metric.WithUnit("{evaluation}")); err != nil {
 		return nil, err
 	}
 	if o.gate, err = meter.Int64Counter(QualificationGateName,
@@ -101,8 +110,19 @@ func (o *QualificationObserver) Close() error { return o.registered.Unregister()
 // CaseMismatch implements ports.QualificationObserver.
 func (o *QualificationObserver) CaseMismatch(ctx context.Context, associateId shared.AssociateId, required string, held []string) {
 	o.mismatch.Add(ctx, 1)
+	safeHeld := make([]string, len(held))
+	for i, name := range held {
+		safeHeld[i] = sanitizeLog(name)
+	}
 	o.logger.WarnContext(ctx, "qualification name differs from the required certification only by case; nothing is granted (names are compared byte for byte)",
-		"associate_id", string(associateId), "required", required, "held", held)
+		"associate_id", sanitizeLog(string(associateId)), "required", sanitizeLog(required), "held", safeHeld)
+}
+
+// CopyReadFailed implements ports.QualificationObserver.
+func (o *QualificationObserver) CopyReadFailed(ctx context.Context, associateId shared.AssociateId, err error) {
+	o.readFailed.Add(ctx, 1)
+	o.logger.WarnContext(ctx, "the qualification copy could not be read; the legacy certification list decided, so nothing is refused or granted differently",
+		"associate_id", sanitizeLog(string(associateId)), "error", sanitizeLog(err.Error()))
 }
 
 // GateSource implements ports.QualificationObserver.

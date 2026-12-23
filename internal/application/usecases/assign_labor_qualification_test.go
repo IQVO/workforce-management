@@ -15,8 +15,10 @@ import (
 
 // recordingObserver is a ports.QualificationObserver that remembers each call.
 type recordingObserver struct {
-	sources    []string
-	mismatches []mismatchCall
+	sources     []string
+	mismatches  []mismatchCall
+	readFailed  []error
+	readFailedA []shared.AssociateId
 }
 
 type mismatchCall struct {
@@ -27,6 +29,10 @@ type mismatchCall struct {
 
 func (o *recordingObserver) CaseMismatch(_ context.Context, a shared.AssociateId, required string, held []string) {
 	o.mismatches = append(o.mismatches, mismatchCall{a, required, held})
+}
+func (o *recordingObserver) CopyReadFailed(_ context.Context, a shared.AssociateId, err error) {
+	o.readFailed = append(o.readFailed, err)
+	o.readFailedA = append(o.readFailedA, a)
 }
 func (o *recordingObserver) GateSource(_ context.Context, source string) {
 	o.sources = append(o.sources, source)
@@ -208,6 +214,37 @@ func TestAssignLabor_ALegacyQualificationSurvivesAFailedCopyRead(t *testing.T) {
 	if !slices.Equal(g.observer.sources, []string{GateSourceLegacy}) {
 		t.Fatalf("gate sources %v, want [legacy]", g.observer.sources)
 	}
+	// The decision stands, but the broken copy is not silent: the observer is told.
+	if len(g.observer.readFailed) != 1 || !errors.Is(g.observer.readFailed[0], errBoom) || g.observer.readFailedA[0] != "assoc-1" {
+		t.Fatalf("read failures reported %v for %v, want one errBoom for assoc-1", g.observer.readFailed, g.observer.readFailedA)
+	}
+}
+
+// A healthy copy, or a failed read that refuses the assignment as an error,
+// reports no swallowed failure: the report exists only for the decision that
+// went on without the copy.
+func TestAssignLabor_NoSwallowedReadFailureIsReportedWhenNothingWasSwallowed(t *testing.T) {
+	g := newGateFixture(t, "pick")
+	if err := g.assign("PICK"); err != nil {
+		t.Fatal(err)
+	}
+	failed := newGateFixture(t)
+	failed.uc.Qualifications = failingList{failed.copyRepo}
+	if err := failed.assign("PICK"); !errors.Is(err, errBoom) {
+		t.Fatalf("assign = %v, want the read failure", err)
+	}
+	if len(g.observer.readFailed) != 0 || len(failed.observer.readFailed) != 0 {
+		t.Fatalf("reported %v and %v, want no swallowed failure", g.observer.readFailed, failed.observer.readFailed)
+	}
+}
+
+func TestAssignLabor_ASwallowedReadFailureNeedsNoObserver(t *testing.T) {
+	g := newGateFixture(t, "pick")
+	g.uc.Qualifications = failingList{g.copyRepo}
+	g.uc.QualificationObserver = nil
+	if err := g.assign("PICK"); err != nil {
+		t.Fatalf("assign = %v, want it accepted through the legacy list", err)
+	}
 }
 
 // With the legacy list qualifying, a case-only variant in the copy is still
@@ -253,5 +290,64 @@ func TestAssignLabor_GateWorksWithoutAnObserver(t *testing.T) {
 	g.hold(t, "pick", "2026-12-01", "", 3)
 	if err := g.assign("PICK"); err != nil {
 		t.Fatalf("assign = %v, want it accepted", err)
+	}
+}
+
+// The gate judges the UTC day of the clock: an INTERIM limit. AssignLabor has
+// neither the shift's date nor the site's zone yet, while the producer states
+// the days of a window as the site's local dates. These rows pin what the
+// interim gate answers where the UTC day and the local day of one instant
+// differ, and what a site-local reading would answer. When the gate takes the
+// shift's local date from the scheduled-shift and site-zone copy, the two rows
+// whose columns disagree change on purpose and this test changes with them.
+//
+// The error is bounded by the site's offset from UTC, in hours, on the day a
+// window starts or ends, and goes both ways: a window that starts on the local
+// day is refused for the first hours of that day in a zone ahead of UTC (a
+// refusal), and a window that ended on the local day is refused for its last
+// hours in a zone behind UTC (a refusal); at the other end of each window the
+// same offset accepts an associate whose window has not begun locally (a
+// grant) or still honours one that ended locally (a grant).
+func TestAssignLabor_InterimUTCDayAgainstTheSiteLocalDay(t *testing.T) {
+	plus13 := time.FixedZone("UTC+13", 13*3600)
+	minus10 := time.FixedZone("UTC-10", -10*3600)
+	minus3 := time.FixedZone("UTC-3", -3*3600)
+	cases := []struct {
+		label          string
+		now            time.Time
+		from, until    string
+		gateQualifies  bool // the interim answer: the window against the UTC day of now
+		localQualifies bool // what the site-local day would say
+	}{
+		// 00:30 on the 24th at UTC+13 is the 23rd in UTC: the window that starts on the 24th is not open yet for the gate.
+		{"UTC+13 00:30, first local day", time.Date(2026, 12, 24, 0, 30, 0, 0, plus13), "2026-12-24", "", false, true},
+		// 23:30 on the 23rd at UTC-10 is the 24th in UTC: the window that ends on the 23rd has ended for the gate.
+		{"UTC-10 23:30, last local day", time.Date(2026, 12, 23, 23, 30, 0, 0, minus10), "2026-12-01", "2026-12-23", false, true},
+		// The same day both ways: no disagreement.
+		{"UTC+13 23:30, last day in both", time.Date(2026, 12, 24, 23, 30, 0, 0, plus13), "2026-12-01", "2026-12-24", true, true},
+		{"UTC-10 00:30, first day in both", time.Date(2026, 12, 24, 0, 30, 0, 0, minus10), "2026-12-24", "", true, true},
+		// The fleet's own zone: the last three hours of the last valid day are refused...
+		{"UTC-3 21:30, last local day", time.Date(2026, 12, 23, 21, 30, 0, 0, minus3), "2026-12-01", "2026-12-23", false, true},
+		// ...and a window starting tomorrow is honoured from 21:00 the evening before (a grant).
+		{"UTC-3 21:30, window starts tomorrow", time.Date(2026, 12, 23, 21, 30, 0, 0, minus3), "2026-12-24", "", true, false},
+		// Ahead of UTC the other way round: a window that ended yesterday locally still holds in the first hours of today (a grant).
+		{"UTC+13 00:30, window ended yesterday locally", time.Date(2026, 12, 24, 0, 30, 0, 0, plus13), "2026-12-01", "2026-12-23", true, false},
+	}
+	for _, c := range cases {
+		t.Run(c.label, func(t *testing.T) {
+			g := newGateFixture(t)
+			g.clock.now = c.now
+			g.hold(t, "pick", c.from, c.until, 1)
+			err := g.assign("PICK")
+			if got := err == nil; got != c.gateQualifies {
+				t.Fatalf("the interim gate at %s (UTC %s) over [%s, %s] qualified = %v, want %v", c.now.Format(time.RFC3339), c.now.UTC().Format(time.RFC3339), c.from, c.until, got, c.gateQualifies)
+			}
+			// The site-local reading of the same instant, for the record: the two
+			// differ exactly on the rows this interim limit gets wrong.
+			local := qualification.Record{ValidFrom: qualification.Day(c.from), ValidUntil: qualification.Day(c.until)}.Holds(qualification.Day(c.now.Format("2006-01-02")))
+			if local != c.localQualifies {
+				t.Fatalf("the row's own site-local column is wrong: Holds(%s) = %v, row says %v", c.now.Format("2006-01-02"), local, c.localQualifies)
+			}
+		})
 	}
 }

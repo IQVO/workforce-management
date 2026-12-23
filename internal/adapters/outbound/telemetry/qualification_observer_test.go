@@ -3,6 +3,7 @@ package telemetry
 import (
 	"bytes"
 	"context"
+	"errors"
 	"log/slog"
 	"strings"
 	"testing"
@@ -153,4 +154,73 @@ func TestQualificationObserverLogsWithoutALogger(t *testing.T) {
 	}
 	defer func() { _ = o.Close() }()
 	o.CaseMismatch(context.Background(), "EMP-1", "pick", []string{"Pick"}) // must not panic
+}
+
+// A name or an id is external input: a control character in it never reaches a
+// log line (no forged line, no escape sequence), and the text around it is kept.
+func TestQualificationObserverLogsNamesWithoutControlCharacters(t *testing.T) {
+	o, _, logs := newObserverUnderTest(t)
+	o.CaseMismatch(context.Background(), "EMP\r\n-1", "pi\x1b[31mck", []string{"Pi\nck", "PI\tCK\x00"})
+	out := logs.String()
+	if strings.Count(out, "\n") != 1 {
+		t.Fatalf("the log is not one line: %q", out)
+	}
+	for _, bad := range []string{"\r", "\x1b", "\x00", "\t"} {
+		if strings.Contains(out, bad) {
+			t.Errorf("the log carries %q: %q", bad, out)
+		}
+	}
+	for _, want := range []string{"associate_id=EMP-1", "required=pi[31mck", "Pick", "PICK"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("log %q does not contain %q", out, want)
+		}
+	}
+}
+
+func TestSanitizeLogDropsEveryControlRuneAndKeepsText(t *testing.T) {
+	for in, want := range map[string]string{
+		"plain": "plain", "Pick-Ünï": "Pick-Ünï", "a\r\nb": "ab", "a\tb": "ab", "a\x00b": "ab", "a\x7fb": "ab", "a\u0085b": "ab", " pick ": " pick ", "": "",
+	} {
+		if got := sanitizeLog(in); got != want {
+			t.Errorf("sanitizeLog(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// A copy that cannot be read while the legacy list decides is counted and logged
+// at WARN, with the associate and the error.
+func TestQualificationObserverCopyReadFailedCountsAndWarns(t *testing.T) {
+	o, reader, logs := newObserverUnderTest(t)
+	o.CopyReadFailed(context.Background(), "EMP-1042", errors.New("connection refused"))
+	o.CopyReadFailed(context.Background(), "EMP-1042", errors.New("timeout\ninjected line"))
+	m, ok := collectMetric(t, reader, QualificationCopyReadFailuresName)
+	if !ok {
+		t.Fatalf("%s was never recorded", QualificationCopyReadFailuresName)
+	}
+	sum := m.Data.(metricdata.Sum[int64])
+	if len(sum.DataPoints) != 1 || sum.DataPoints[0].Value != 2 || !sum.IsMonotonic || sum.DataPoints[0].Attributes.Len() != 0 {
+		t.Fatalf("counter = %+v, want one monotonic point at 2 with no attribute", sum)
+	}
+	out := logs.String()
+	for _, want := range []string{"level=WARN", "associate_id=EMP-1042", "connection refused", "timeoutinjected line"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("log %q does not contain %q", out, want)
+		}
+	}
+	if strings.Count(out, "\n") != 2 {
+		t.Errorf("want one line per report, got %q", out)
+	}
+}
+
+// The consumer's retries are counted under their own outcome, so a partition
+// stuck on an unreachable database is a visible number.
+func TestQualificationObserverCountsRetries(t *testing.T) {
+	o, reader, _ := newObserverUnderTest(t)
+	for range 3 {
+		o.MessageHandled(context.Background(), "retried")
+	}
+	m, ok := collectMetric(t, reader, "qualification_copy_messages_total")
+	if !ok || countsBy(t, m, "outcome")["retried"] != 3 {
+		t.Fatalf("messages = %+v (recorded %v), want retried=3", m, ok)
+	}
 }
