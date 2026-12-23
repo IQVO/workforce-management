@@ -336,8 +336,9 @@ func TestQualificationRepo_ClassifiesWhatTheStoreRefuses(t *testing.T) {
 	ctx := context.Background()
 	long := qualification.Record{Key: qualification.Key{AssociateId: "EMP-1", Name: strings.Repeat("n", 65)}, ValidFrom: "2026-12-01", Version: 2}
 	nul := qualification.Record{Key: qualification.Key{AssociateId: "EMP-1", Name: "fork\x00lift"}, ValidFrom: "2026-12-01", Version: 2}
-	big := qualification.Record{Key: qualification.Key{AssociateId: "EMP-1", Name: "pick"}, ValidFrom: "2026-12-01", Version: 1 << 31}
-	for label, rec := range map[string]qualification.Record{"a 65-byte name (23514)": long, "a NUL in the name (22021)": nul, "a version above INTEGER (22003)": big} {
+	// A version above INTEGER never reaches the server: the driver refuses to
+	// encode it, and qualification.Validate refuses it long before (MaxVersion).
+	for label, rec := range map[string]qualification.Record{"a 65-byte name (23514)": long, "a NUL in the name (22021)": nul} {
 		if _, err := repo.Save(ctx, rec); !errors.Is(err, ports.ErrStoreRejected) {
 			t.Errorf("%s: Save err = %v, want ports.ErrStoreRejected", label, err)
 		}

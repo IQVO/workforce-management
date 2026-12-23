@@ -70,7 +70,11 @@ func derive(t *testing.T, raw []byte, id string, edit func(data map[string]any))
 		t.Fatal(err)
 	}
 	ev["id"] = id
-	edit(ev["data"].(map[string]any))
+	data := ev["data"].(map[string]any)
+	edit(data)
+	// The producer's subject is always the associate id: a derived event for
+	// another associate carries that associate's id as its subject too.
+	ev["subject"] = data["associate_id"]
 	out, err := json.Marshal(ev)
 	if err != nil {
 		t.Fatal(err)
