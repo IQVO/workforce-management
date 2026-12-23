@@ -13,6 +13,21 @@ import (
 	"github.com/claudioed/workforce-management/internal/composition"
 )
 
+// wireQualifications builds the observer the gate and the consumer share and
+// starts the consumer (nil, with a no-op cancel, while its group is unset).
+func wireQualifications(cfg bootConfig, pool *pgxpool.Pool, repos *workforceRepos, logger *slog.Logger) (ports.QualificationObserver, *inboundkafka.QualificationConsumer, context.CancelFunc) {
+	observer := newQualificationObserver(logger)
+	consumer, cancel := startQualificationConsumer(cfg, pool, repos.qualifications, repos.uow, observer, logger)
+	return observer, consumer, cancel
+}
+
+// newQualificationRecorder is the use case the consumer applies each message
+// with: the copy, the claim store and the unit of work that brackets both, so a
+// failed save releases the claim and the redelivery is applied again.
+func newQualificationRecorder(qualifications ports.QualificationCopy, processed ports.ProcessedEvents, uow ports.UnitOfWork) *usecases.RecordQualification {
+	return &usecases.RecordQualification{Qualifications: qualifications, Processed: processed, UnitOfWork: uow}
+}
+
 // startQualificationConsumer builds and starts the qualification consumer of
 // ADR 0047: it keeps associate_qualifications, the local copy of
 // workforce-scheduling's QualificationGranted and QualificationRevoked, on the
@@ -30,11 +45,7 @@ func startQualificationConsumer(cfg bootConfig, pool *pgxpool.Pool, qualificatio
 		return nil, func() {}
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	record := &usecases.RecordQualification{
-		Qualifications: qualifications,
-		Processed:      postgres.NewQualificationConsumedEvents(pool),
-		UnitOfWork:     uow,
-	}
+	record := newQualificationRecorder(qualifications, postgres.NewQualificationConsumedEvents(pool), uow)
 	consumer := inboundkafka.NewQualificationConsumer(cfg.brokers, inboundkafka.QualificationTopic, cfg.qualificationGroup, record, observer, logger)
 	go func() {
 		logger.Info("qualification consumer running", "topic", inboundkafka.QualificationTopic, "group", cfg.qualificationGroup)

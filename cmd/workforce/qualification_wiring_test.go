@@ -40,3 +40,24 @@ func TestNewOLTPHandlerWiresTheQualificationCopyIntoTheGate(t *testing.T) {
 		t.Error("AssignLabor.QualificationObserver is not the composed observer")
 	}
 }
+
+type stubClaims struct{}
+
+func (stubClaims) MarkProcessed(context.Context, string) (bool, error) { return true, nil }
+
+type stubUnitOfWork struct{}
+
+func (stubUnitOfWork) Execute(ctx context.Context, fn func(context.Context) error) error {
+	return fn(ctx)
+}
+
+// The recorder brackets the claim and the save in the composed unit of work and
+// uses the composed copy and claim store; without the unit of work a failed save
+// would leave its claim behind and the redelivery would be dropped as a duplicate.
+func TestNewQualificationRecorderCarriesTheCopyTheClaimsAndTheUnitOfWork(t *testing.T) {
+	copyRepo, claims, uow := stubQualificationCopy{}, stubClaims{}, stubUnitOfWork{}
+	uc := newQualificationRecorder(copyRepo, claims, uow)
+	if uc.Qualifications != copyRepo || uc.Processed != claims || uc.UnitOfWork != uow {
+		t.Fatalf("recorder = %+v, want the composed copy, claims and unit of work", uc)
+	}
+}

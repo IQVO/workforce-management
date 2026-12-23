@@ -225,13 +225,7 @@ func (c *QualificationConsumer) deadLetterQualification(ctx context.Context, spa
 	span.SetStatus(codes.Error, cause.Error())
 	c.logger.ErrorContext(ctx, "qualification: sending message to the dead-letter topic",
 		"topic", msg.Topic, "dlq_topic", msg.Topic+QualificationDLQTopicSuffix, "offset", msg.Offset, "partition", msg.Partition, "error", sanitizeErr(cause))
-	headers := append([]segmentio.Header{}, msg.Headers...)
-	headers = append(headers,
-		segmentio.Header{Key: "x-dlq-source-topic", Value: []byte(msg.Topic)},
-		segmentio.Header{Key: "x-dlq-error", Value: []byte(cause.Error())},
-		segmentio.Header{Key: "x-dlq-failed-at", Value: []byte(c.now().UTC().Format(time.RFC3339))},
-	)
-	if err := c.dlq.WriteMessages(ctx, segmentio.Message{Key: msg.Key, Value: msg.Value, Headers: headers}); err != nil {
+	if err := c.dlq.WriteMessages(ctx, segmentio.Message{Key: msg.Key, Value: msg.Value, Headers: dlqHeaders(msg, cause, c.now())}); err != nil {
 		return fmt.Errorf("qualification: publish to dead-letter topic: %w", err)
 	}
 	if c.observer != nil {

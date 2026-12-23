@@ -32,8 +32,10 @@ const dayLayout = "2006-01-02"
 
 // ParseDay accepts exactly the YYYY-MM-DD spelling of a real calendar day.
 func ParseDay(s string) (Day, error) {
-	t, err := time.Parse(dayLayout, s)
-	if err != nil || t.Format(dayLayout) != s {
+	// time.Parse with the zero-padded layout takes exactly the fixed-width
+	// spelling and refuses a day that does not exist, so what it accepts is
+	// already the one canonical form.
+	if _, err := time.Parse(dayLayout, s); err != nil {
 		return "", fmt.Errorf("%w: %q is not a YYYY-MM-DD day", ErrInvalidRecord, s)
 	}
 	return Day(s), nil

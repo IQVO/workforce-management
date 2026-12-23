@@ -129,13 +129,19 @@ func TestQualificationCopyOnRealPostgresAndKafka(t *testing.T) {
 	e := newEnv(t, dbURL, brokers, capacityStandIn(t))
 	db := newPGView(t, dbURL)
 	golden := goldenExamples(t)
-	granted, noExpiry, renewed, revoked := golden["QualificationGranted/granted"], golden["QualificationGranted/no-expiry"], golden["QualificationGranted/renewed"], golden["QualificationRevoked/revoked"]
-	if granted == nil || noExpiry == nil || renewed == nil || revoked == nil {
-		t.Fatalf("the pinned contract lost an example: %d examples", len(golden))
-	}
 
 	s := e.start(t)
-	// The gate resolves the path family through the catalogue, so PACK must be known.
+	phaseQualificationSetup(t, s, brokers)
+	forklift := phaseGoldenMessages(t, brokers, db, golden)
+	phaseNoiseAndGate(t, s, brokers, db, golden, forklift)
+	phaseQualificationRestart(t, e, s, brokers, db, golden, forklift)
+}
+
+// phaseQualificationSetup: the gate resolves the path family through the
+// catalogue, so PACK must be known; two associates start a shift with no
+// certification and are refused PACK until a qualification arrives.
+func phaseQualificationSetup(t *testing.T, s *service, brokers []string) {
+	t.Helper()
 	produceForeign(t, brokers, topicCatalogue, "/warehouse/process-path-management", cloudevents.TypeProcessPathCreated, "PACK",
 		map[string]any{"path_id": "PACK", "match_prefix": "pack", "direct": true, "required_capabilities": []string{"pack"}})
 	for _, id := range []string{"EMP-1042", "EMP-2000"} {
@@ -145,8 +151,16 @@ func TestQualificationCopyOnRealPostgresAndKafka(t *testing.T) {
 		status, _ := s.try(http.MethodPost, "/associates/EMP-1042/assignments", `{"pathId":"PACK"}`, nil)
 		return status == http.StatusConflict
 	})
+}
 
-	// The producer's four golden messages, in the order it raises them.
+// phaseGoldenMessages publishes the producer's four golden messages in the order
+// it raises them and reads the copy back from Postgres. It returns the forklift row.
+func phaseGoldenMessages(t *testing.T, brokers []string, db pgView, golden map[string][]byte) qualificationRow {
+	t.Helper()
+	granted, noExpiry, renewed, revoked := golden["QualificationGranted/granted"], golden["QualificationGranted/no-expiry"], golden["QualificationGranted/renewed"], golden["QualificationRevoked/revoked"]
+	if granted == nil || noExpiry == nil || renewed == nil || revoked == nil {
+		t.Fatalf("the pinned contract lost an example: %d examples", len(golden))
+	}
 	for _, raw := range [][]byte{granted, noExpiry, renewed, revoked} {
 		publishQualification(t, brokers, "EMP-1042", raw)
 	}
@@ -154,14 +168,19 @@ func TestQualificationCopyOnRealPostgresAndKafka(t *testing.T) {
 	if forklift != (qualificationRow{version: 4, from: "2026-12-01", till: "2028-11-30"}) {
 		t.Fatalf("forklift = %+v, want the renewed window at version 4", forklift)
 	}
-	tomb := waitQualification(t, db, "EMP-1042", "Pick-Ünï", 5)
-	if tomb != (qualificationRow{version: 5, revoked: true}) {
+	if tomb := waitQualification(t, db, "EMP-1042", "Pick-Ünï", 5); tomb != (qualificationRow{version: 5, revoked: true}) {
 		t.Fatalf("Pick-Ünï = %+v, want the revocation at version 5 with no window", tomb)
 	}
+	return forklift
+}
 
-	// Duplicate (same id), stale (older version, new id), a type of the same topic
-	// that is not ours, and a poison message; then a grant for the gate that is
-	// the sentinel: once it is applied everything before it on the partition was.
+// phaseNoiseAndGate sends a duplicate (same id), a stale grant (older version,
+// new id), a type of the same topic that is not ours and a poison message, then
+// the grants the gate needs. The last grants are the sentinel: once they are
+// applied everything before them on the partition was handled.
+func phaseNoiseAndGate(t *testing.T, s *service, brokers []string, db pgView, golden map[string][]byte, forklift qualificationRow) {
+	t.Helper()
+	granted, noExpiry := golden["QualificationGranted/granted"], golden["QualificationGranted/no-expiry"]
 	publishQualification(t, brokers, "EMP-1042", granted)
 	publishQualification(t, brokers, "EMP-1042", derive(t, granted, "stale-grant", func(d map[string]any) { d["valid_until"] = "2026-12-02" }))
 	publishQualification(t, brokers, "EMP-1042", golden["ShiftScheduled/scheduled"])
@@ -191,16 +210,20 @@ func TestQualificationCopyOnRealPostgresAndKafka(t *testing.T) {
 	// The gate: the copy qualifies exact "pack" through the REST path, "Pack" does not.
 	s.call(http.MethodPost, "/associates/EMP-1042/assignments", `{"pathId":"PACK"}`, http.StatusCreated)
 	assertGateRefuses(t, s, "EMP-2000", "a qualification spelled Pack")
+}
 
-	// A restart on the same group and database: re-delivered history is claimed
-	// already, nothing changes, and a new event is still applied.
+// phaseQualificationRestart restarts on the same group and database:
+// re-delivered history is claimed already, nothing changes, and a new event is
+// still applied.
+func phaseQualificationRestart(t *testing.T, e env, s *service, brokers []string, db pgView, golden map[string][]byte, forklift qualificationRow) {
+	t.Helper()
 	before := db.count(`SELECT count(*) FROM qualification_consumed_events`)
 	s.stop()
 	s = e.start(t)
-	for _, raw := range [][]byte{granted, noExpiry, renewed, revoked} {
-		publishQualification(t, brokers, "EMP-1042", raw)
+	for _, name := range []string{"QualificationGranted/granted", "QualificationGranted/no-expiry", "QualificationGranted/renewed", "QualificationRevoked/revoked"} {
+		publishQualification(t, brokers, "EMP-1042", golden[name])
 	}
-	publishQualification(t, brokers, "EMP-2000", derive(t, noExpiry, "after-restart", func(d map[string]any) {
+	publishQualification(t, brokers, "EMP-2000", derive(t, golden["QualificationGranted/no-expiry"], "after-restart", func(d map[string]any) {
 		d["associate_id"], d["qualification"], d["valid_from"], d["version"] = "EMP-2000", "pack", "2020-01-01", 4
 	}))
 	waitQualification(t, db, "EMP-2000", "pack", 4)

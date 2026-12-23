@@ -157,8 +157,7 @@ func run(ctx context.Context) error {
 	logTopics(logger, cfg)
 	labourPlan, cancelLabourPlan := startLabourPlanConsumer(cfg, pool, repos.labourRequirements, repos.uow, logger)
 	defer cancelLabourPlan()
-	qualificationObserver := newQualificationObserver(logger)
-	qualification, cancelQualification := startQualificationConsumer(cfg, pool, repos.qualifications, repos.uow, qualificationObserver, logger)
+	qualificationObserver, qualification, cancelQualification := wireQualifications(cfg, pool, repos, logger)
 	defer cancelQualification()
 	// readiness gates GET /readyz (ADR-0022 §graceful shutdown, ported
 	// from order-management's ADR-0025, grown by ADR-0038): the drain gate
@@ -186,11 +185,7 @@ func run(ctx context.Context) error {
 		logger:             logger,
 	})
 
-	server := &http.Server{
-		Addr:              settings.httpAddr,
-		Handler:           inbound.NewRouter(handler, logger, serviceName),
-		ReadHeaderTimeout: 5 * time.Second,
-	}
+	server := newHTTPServer(settings.httpAddr, inbound.NewRouter(handler, logger, serviceName))
 
 	// The housekeeping sweeper (ADR-0028) bounds idempotency_keys and the
 	// published tail of outbox_events. It is stopped in the shutdown
@@ -204,6 +199,12 @@ func run(ctx context.Context) error {
 	stopConsumers := consumerStopper(cancelCatalogueConsumer, kafkaCatalogue, cancelRateConsumer, kafkaMeasuredRate, cancelLabourPlan, labourPlan, cancelQualification, qualification)
 
 	return serveWorkforce(ctx, logger, settings.httpAddr, server, readiness, repos.relay, stopConsumers, stopSweeper)
+}
+
+// newHTTPServer is the API's listener configuration: the router behind a header
+// read timeout, so a slow client cannot hold a connection open forever.
+func newHTTPServer(addr string, handler http.Handler) *http.Server {
+	return &http.Server{Addr: addr, Handler: handler, ReadHeaderTimeout: 5 * time.Second}
 }
 
 // buildReadiness makes /readyz real: the drain gate AND a Postgres ping AND a
