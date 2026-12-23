@@ -77,6 +77,7 @@ through `make mutation`.
 | `internal/domain/associate` | A | 3 / 0 / 0, 100.00%, 100.00% | 3 / 0 / 0, 100.00%, 100.00% |
 | `internal/domain/labourplan` | B+C | 9 / 0 / 0, 100.00%, 100.00% | 9 / 0 / 0, 100.00%, 100.00% |
 | `internal/domain/pathcatalog` | B+D | 10 / 0 / 0, 100.00%, 100.00% | 10 / 0 / 0, 100.00%, 100.00% |
+| `internal/domain/qualification` | B+C | (new package, ADR 0047) | 22 / 0 / 0, 100.00%, 100.00% (measured with `make mutation`; no equivalent mutants: a round-trip check in `ParseDay` that `time.Parse`'s fixed-width layout already guarantees was removed instead of documented) |
 | `internal/domain/shared` | B+D | 17 / 0 / 0, 100.00%, 100.00% | 17 / 0 / 0, 100.00%, 100.00% |
 | `internal/domain/shiftplan` | B | 12 / 0 / 0, 100.00%, 100.00% (the only package mutated on PRs before) | 12 / 0 / 0, 100.00%, 100.00% |
 
