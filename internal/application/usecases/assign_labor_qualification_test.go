@@ -87,7 +87,7 @@ func TestAssignLabor_GateUnionOfLegacyListAndCopy(t *testing.T) {
 	}{
 		{"legacy only", []shared.Certification{"pick"}, "", false, GateSourceLegacy},
 		{"copy only", nil, "pick", false, GateSourceCopy},
-		{"both: legacy is asked first", []shared.Certification{"pick"}, "pick", false, GateSourceLegacy},
+		{"both: the copy is named", []shared.Certification{"pick"}, "pick", false, GateSourceCopy},
 		{"neither", nil, "", true, GateSourceNone},
 		{"copy holds another family", nil, "pack", true, GateSourceNone},
 		{"legacy holds another family and the copy the right one", []shared.Certification{"pack"}, "pick", false, GateSourceCopy},
@@ -199,11 +199,27 @@ func TestAssignLabor_TheCopyIsCaseExact(t *testing.T) {
 	}
 }
 
-func TestAssignLabor_LegacyQualificationDoesNotReadTheCopy(t *testing.T) {
+func TestAssignLabor_ALegacyQualificationSurvivesAFailedCopyRead(t *testing.T) {
 	g := newGateFixture(t, "pick")
 	g.uc.Qualifications = failingList{g.copyRepo}
 	if err := g.assign("PICK"); err != nil {
-		t.Fatalf("legacy-qualified associate must not depend on the copy: %v", err)
+		t.Fatalf("a legacy-qualified associate must not depend on the copy: %v", err)
+	}
+	if !slices.Equal(g.observer.sources, []string{GateSourceLegacy}) {
+		t.Fatalf("gate sources %v, want [legacy]", g.observer.sources)
+	}
+}
+
+// With the legacy list qualifying, a case-only variant in the copy is still
+// reported: the data to move is wrong even though nothing is refused.
+func TestAssignLabor_ACaseVariantIsReportedEvenWhenTheLegacyListQualifies(t *testing.T) {
+	g := newGateFixture(t, "pick")
+	g.hold(t, "Pick", "2026-12-01", "", 2)
+	if err := g.assign("PICK"); err != nil {
+		t.Fatalf("assign = %v, want it accepted through the legacy list", err)
+	}
+	if len(g.observer.mismatches) != 1 || !slices.Equal(g.observer.sources, []string{GateSourceLegacy}) {
+		t.Fatalf("mismatches %+v, sources %v; want one report and source legacy", g.observer.mismatches, g.observer.sources)
 	}
 }
 
