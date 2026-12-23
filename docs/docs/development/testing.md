@@ -180,7 +180,7 @@ The `evals-tests` CI job runs
 **`efficacy: 99`** and **`mutant-coverage: 99`**. gremlins fails when a value is
 at or below its threshold, so a single surviving mutant fails the run. `make mutation` and the `mutation-fast` job run gremlins once per package of
 the Makefile's `MUTATION_FAST_PKGS` (every `./internal/domain/*/` package:
-`assignment`, `associate`, `labourplan`, `pathcatalog`, `shared`, `shiftplan`),
+`assignment`, `associate`, `labourplan`, `pathcatalog`, `qualification`, `shared`, `shiftplan`),
 each against those thresholds; `MUTATION.md` has the per-package numbers.
 
 ## Model-based tests

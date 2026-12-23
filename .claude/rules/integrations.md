@@ -97,6 +97,19 @@ of `labour_requirements` in one unit of work, poison messages dead-lettered to
 Its contract is the pinned copy of warehouse-planning's AsyncAPI
 (`internal/adapters/inbound/kafka/testdata/warehouse-planning.asyncapi.yaml`).
 
+A fourth inbound topic, workforce-scheduling's `warehouse.workforce-scheduling.events`,
+feeds the durable qualification consumer (`inbound/kafka.QualificationConsumer`,
+ADR 0047): stable group `QUALIFICATION_CONSUMER_GROUP` (OPTIONAL, unset = the
+consumer is off; chart `qualification.consumerGroup`, empty by default), only
+`QualificationGranted` and `QualificationRevoked` acted on, claim on the
+CloudEvents id (`qualification_consumed_events`) + version-guarded upsert of
+`associate_qualifications` (highest version per associate AND name; a revoke
+that arrives first is a tombstone) in one unit of work, poison dead-lettered to
+`<topic>.dlq`. Names are compared byte for byte, never folded. Only cmd/workforce
+runs it; cmd/mcp and cmd/a2a read the copy through the AssignLabor gate. Its
+contract is the pinned copy of workforce-scheduling's AsyncAPI
+(`internal/adapters/inbound/kafka/testdata/workforce-scheduling.asyncapi.yaml`).
+
 - **Topic**: `warehouse.workforce.events`. **Broker**: `KAFKA_BROKERS`
   (REQUIRED, no default: the service does not boot without it, ADR-0038; the
   fleet's shared broker in the `warehouse-infra` kind cluster, or this repo's

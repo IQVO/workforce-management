@@ -23,6 +23,7 @@ two REST edges are selected by an env var. The table below lists every edge in
 | In (async) | `labor-performance` | Kafka `warehouse.labor-performance.events` (`TaskPerformanceRecorded`) into an in-memory cache ([ADR 0019](../adr/0019-labor-performance-cache-consumer.md), [ADR 0020](../adr/0020-idle-share-staffing-signal.md)) | `LABOR_PERFORMANCE_MODE=kafka-cache` | on |
 | In (async) | `process-path-management` | Kafka `warehouse.process-path-management.events` (`ProcessPathCreated`/`Updated`/`Deactivated`) into the in-memory process-path catalogue | always (`PATH_CATALOGUE_SOURCE` unset or `kafka`) | on; `file` is a boot error |
 | In (async) | `warehouse-planning` | Kafka `warehouse.warehouse-planning.events` (`LabourPlanCommitted`) into the Postgres labour-plan copy `labour_requirements` ([ADR 0043](../adr/0043-propose-heads-from-the-published-labour-plan.md)) | `LABOUR_PLAN_CONSUMER_GROUP` (required) | always on |
+| In (async) | `workforce-scheduling` | Kafka `warehouse.workforce-scheduling.events` (`QualificationGranted`, `QualificationRevoked`) into the Postgres qualification copy `associate_qualifications`, unioned with the legacy certification list by the AssignLabor gate ([ADR 0047](../adr/0047-associate-qualifications-as-a-local-copy.md)) | `QUALIFICATION_CONSUMER_GROUP` (optional) | off until the group is set |
 
 The Helm chart defaults the installed-capacity edge to `http` against
 fulfillment-execution's in-cluster Service (`config.installedCapacityMode`,
@@ -201,6 +202,17 @@ the third feeds a durable Postgres copy:
   `warehouse.warehouse-planning.events.dlq`. It supplies the heads of a proposal made
   from the labour plan and the optional `requiredHeads` on staffing-gap and committed
   plan lines.
+- **`warehouse.workforce-scheduling.events`**
+  (`internal/adapters/inbound/kafka.QualificationConsumer`, stable group
+  `QUALIFICATION_CONSUMER_GROUP`, optional: unset = off,
+  [ADR 0047](../adr/0047-associate-qualifications-as-a-local-copy.md)). Only
+  `com.warehouse.wms.workforce-scheduling.associate.QualificationGranted` and `...QualificationRevoked`
+  are acted on (the producer's subdomain segment is `wms`); the CloudEvents `id` is claimed and the
+  `associate_qualifications` row saved under the version guard of its associate and name in one unit
+  of work; a revoke that arrives first is kept as a tombstone; names are compared byte for byte;
+  poison goes to `warehouse.workforce-scheduling.events.dlq`. It feeds the AssignLabor gate, which accepts
+  the union of the copy and the deprecated certification list. Pinned contract:
+  `internal/adapters/inbound/kafka/testdata/workforce-scheduling.asyncapi.yaml`.
 
 The two cache consumers decode every message with the CloudEvents SDK, dispatch on the
 full `type` (`com.warehouse.wes.process-path-management.processpath.ProcessPathCreated`
