@@ -203,8 +203,21 @@ paths:
   /associates/{id}/certifications:
     post:
       operationId: certifyAssociate
-      summary: Add a certification to an associate
+      deprecated: true
+      summary: >-
+        DEPRECATED -- qualifications are owned by workforce-scheduling. Add a
+        certification to an associate
       description: >-
+        DEPRECATED (ADR 0047). workforce-scheduling owns the qualification
+        registry now: grant a qualification there (POST
+        /work-profiles/{associate_id}/qualifications on that service) and
+        this context receives it as the QualificationGranted event, keeps a
+        local copy, and lets AssignLabor accept the union of that copy and the
+        certifications added here. This route keeps working, unchanged, during
+        the strangler window; every response carries the header
+        `Deprecation: true`. A later ADR ends it (answering 410 Gone) once its
+        exit criteria hold.
+
         Adds a named qualification (e.g. "pack", "hazmat", "pick") to an
         already-started AssociateShift, raising AssociateCertified. An
         associate untrained on a path cannot be assigned to it (see
@@ -230,6 +243,14 @@ paths:
           headers:
             Idempotency-Replayed:
               $ref: "#/components/headers/IdempotencyReplayed"
+            Deprecation:
+              description: >-
+                `true` -- this route is deprecated: qualifications are owned
+                by workforce-scheduling (ADR 0047). Present on every response
+                of this route, errors included.
+              schema:
+                type: string
+                example: "true"
           description: Certification added. No response body.
         "400":
           $ref: "#/components/responses/BadRequest"
@@ -524,7 +545,12 @@ paths:
         certification (by convention, the Certification with the same name
         as the PathId — e.g. path "pack" requires certification "pack"), and
         is rejected if the associate is currently on a logged break or their
-        shift has ended. Because each call closes the prior interval and
+        shift has ended. The associate holds it when EITHER their own
+        certification list (POST /associates/{id}/certifications, deprecated)
+        has that string OR the local copy of workforce-scheduling's
+        qualifications (ADR 0047) holds a non-revoked qualification of exactly
+        that name -- compared byte for byte, case included -- whose window
+        contains today's UTC date, both ends inclusive. Because each call closes the prior interval and
         raises an event, a blind retry would double-apply it, so this route
         is protected by the Idempotency-Key header (ADR-0027, ADR-0044): a
         retried request with the same key and body replays the first
@@ -1281,7 +1307,14 @@ components:
         certifications:
           type: array
           nullable: true
+          deprecated: true
           description: >-
+            DEPRECATED (ADR 0047): qualifications are owned by
+            workforce-scheduling, which publishes them as QualificationGranted
+            events this context copies; during the strangler window AssignLabor
+            accepts the union of that copy and this list, and this field keeps
+            working unchanged.
+
             Initial certifications the associate holds at shift start.
             May be empty or null (both mean "none yet" — null is treated
             exactly like omitting the field) — certifications can be

@@ -141,11 +141,18 @@ func NewRouter(h *Handler, logger *slog.Logger, serviceName string, opts ...Rout
 	// r.With, not r.Use. A nil pool (in-memory dev/test) leaves them
 	// unprotected, matching every other optional Postgres-backed capability.
 	idempotent := r.With()
+	// The deprecated certification route answers `Deprecation: true` on EVERY
+	// response, so the marker sits OUTSIDE the idempotency middleware: its own
+	// 400 (missing key) and replays carry it too (ADR 0047).
+	deprecatedIdempotent := r.With(deprecatedRoute)
 	if h.IdempotencyPool != nil {
 		idempotent = r.With(RequireIdempotencyKey(h.IdempotencyPool))
+		deprecatedIdempotent = deprecatedIdempotent.With(RequireIdempotencyKey(h.IdempotencyPool))
 	}
 	idempotent.Post("/associates/{id}/shift-starts", h.startShift)
-	idempotent.Post("/associates/{id}/certifications", h.certify)
+	// Deprecated (ADR 0047): workforce-scheduling owns the qualification
+	// registry. Behaviour is unchanged until a later step answers 410.
+	deprecatedIdempotent.Post("/associates/{id}/certifications", h.certify)
 	idempotent.Post("/paths/{pathId}/plan-proposals", h.proposePathPlan)
 	idempotent.Post("/shift-plans", h.commitShiftPlan)
 	idempotent.Post("/associates/{id}/assignments", h.assignLabor)
