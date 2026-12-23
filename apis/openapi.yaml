@@ -244,13 +244,7 @@ paths:
             Idempotency-Replayed:
               $ref: "#/components/headers/IdempotencyReplayed"
             Deprecation:
-              description: >-
-                `true` -- this route is deprecated: qualifications are owned
-                by workforce-scheduling (ADR 0047). Present on every response
-                of this route, errors included.
-              schema:
-                type: string
-                example: "true"
+              $ref: "#/components/headers/Deprecation"
           description: Certification added. No response body.
         "400":
           $ref: "#/components/responses/BadRequest"
@@ -264,6 +258,9 @@ paths:
             read and when this write was attempted
             (concurrent-modification, ADR 0021); reload and retry.
             Also returned (idempotency-key-reused) when the Idempotency-Key was already used with a different request (method, path or body).
+          headers:
+            Deprecation:
+              $ref: "#/components/headers/Deprecation"
           content:
             application/problem+json:
               schema:
@@ -1156,6 +1153,16 @@ components:
       example: 3f1d6a4e-9c0b-4a39-8f0f-5b2d1c7e9a10
 
   headers:
+    Deprecation:
+      description: >-
+        `true` when the route that answered is deprecated; absent otherwise.
+        POST /associates/{id}/certifications carries it on EVERY response,
+        errors included: qualifications are owned by workforce-scheduling now
+        (ADR 0047). The shared error responses below declare it because a
+        deprecated route answers them too.
+      schema:
+        type: string
+        enum: ["true"]
     IdempotencyReplayed:
       description: >-
         "true" when this answer is the stored replay of an earlier request
@@ -1182,6 +1189,9 @@ components:
         header is also a 400 (idempotency-key-required) and a malformed one
         (not 1-128 printable ASCII starting and ending with a visible
         character) a 400 (idempotency-key-invalid).
+      headers:
+        Deprecation:
+          $ref: "#/components/headers/Deprecation"
       content:
         application/problem+json:
           schema:
@@ -1194,6 +1204,9 @@ components:
             instance: /associates/assoc-1/shift-starts
     NotFound:
       description: The referenced associate has no started shift (resource-not-found).
+      headers:
+        Deprecation:
+          $ref: "#/components/headers/Deprecation"
       content:
         application/problem+json:
           schema:
@@ -1239,6 +1252,9 @@ components:
       description: >-
         Unclassified failure (e.g. a persistence or event-publish error) —
         internal-error.
+      headers:
+        Deprecation:
+          $ref: "#/components/headers/Deprecation"
       content:
         application/problem+json:
           schema:

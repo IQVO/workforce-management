@@ -63,7 +63,9 @@ paths:
   certification list and the local copy of workforce-scheduling's
   qualification events (`associate_qualifications`): a non-revoked qualification
   named EXACTLY the required string (byte for byte, `Pick` is not `pick`) whose
-  window contains the UTC day of the clock, both ends inclusive.
+  window contains the UTC day of the clock, both ends inclusive (an interim
+  limit: the producer's days are the site's local dates; the gate takes the
+  shift's local date later, ADR 0047).
 - **AssociateShift**: cannot be assigned while on a logged break; hours
   logged must not exceed a configured max-hours-per-shift limit
   (`MAX_HOURS_PER_SHIFT`, default 8).

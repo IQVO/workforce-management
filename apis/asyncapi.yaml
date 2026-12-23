@@ -327,13 +327,19 @@ channels:
         grants again. A qualification expires by its dates: nothing is
         published when `valid_until` passes, and the AssignLabor gate compares
         the window (both ends inclusive; `valid_until` absent = does not
-        expire) with the UTC day of its clock. The claim on the CloudEvents
-        `id` and the upsert commit in one transaction, so a redelivery is a
-        no-op. A message that is not a valid CloudEvents 1.0 event or that
-        breaks the contract (missing associate or name, version below 1, a
-        grant without a valid `valid_from`, an inverted window) is
-        dead-lettered to `warehouse.workforce-scheduling.events.dlq`, counted
-        as poison and committed past. Read by the AssignLabor gate
+        expire) with the UTC day of its clock, an interim limit until the
+        gate takes the shift's local date (ADR 0047). The claim on the
+        CloudEvents `id` and the upsert commit in one transaction, so a
+        redelivery is a no-op. A message that is not a valid CloudEvents 1.0
+        event or that breaks the contract (a `dataschema` other than the v1
+        URN of its own type, a subject that is not the associate id, a name or
+        an associate id that is not 1-64 bytes of text without a control
+        character or U+FFFD, a version outside 1..2147483647, a grant without
+        a valid `valid_from`, an inverted window) is dead-lettered at once to
+        `warehouse.workforce-scheduling.events.dlq`, counted as poison and
+        committed past. A failure that is not the message's fault (the
+        database is unreachable) is retried with a capped backoff and the
+        offset stays uncommitted: it is never dead-lettered. Read by the AssignLabor gate
         (POST /associates/{id}/assignments), which accepts the union of this
         copy and the deprecated certification list.
       tags:

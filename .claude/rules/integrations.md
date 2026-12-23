@@ -105,7 +105,11 @@ consumer is off; chart `qualification.consumerGroup`, empty by default), only
 CloudEvents id (`qualification_consumed_events`) + version-guarded upsert of
 `associate_qualifications` (highest version per associate AND name; a revoke
 that arrives first is a tombstone) in one unit of work, poison dead-lettered to
-`<topic>.dlq`. Names are compared byte for byte, never folded. Only cmd/workforce
+`<topic>.dlq`. Poison is a message that breaks the contract (names and ids are
+1-64 bytes of text without control characters, v1 dataschema of its own type,
+subject = associate id) or a write the store refuses for the data (SQLSTATE
+class 22/23); a database blip is retried with a capped backoff and never
+dead-lettered. Names are compared byte for byte, never folded. Only cmd/workforce
 runs it; cmd/mcp and cmd/a2a read the copy through the AssignLabor gate. Its
 contract is the pinned copy of workforce-scheduling's AsyncAPI
 (`internal/adapters/inbound/kafka/testdata/workforce-scheduling.asyncapi.yaml`).

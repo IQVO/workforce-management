@@ -210,7 +210,9 @@ the third feeds a durable Postgres copy:
   are acted on (the producer's subdomain segment is `wms`); the CloudEvents `id` is claimed and the
   `associate_qualifications` row saved under the version guard of its associate and name in one unit
   of work; a revoke that arrives first is kept as a tombstone; names are compared byte for byte;
-  poison goes to `warehouse.workforce-scheduling.events.dlq`. It feeds the AssignLabor gate, which accepts
+  poison (a message that breaks the contract, or a write the store refuses for the data) goes to
+  `warehouse.workforce-scheduling.events.dlq`, while a database blip is retried with a capped backoff and
+  never dead-lettered. It feeds the AssignLabor gate, which accepts
   the union of the copy and the deprecated certification list. Pinned contract:
   `internal/adapters/inbound/kafka/testdata/workforce-scheduling.asyncapi.yaml`.
 
