@@ -24,6 +24,12 @@
       "repo": "IQVO/warehouse-planning",
       "path": "apis/asyncapi.yaml",
       "ref": "develop"
+    },
+    {
+      "local": "internal/adapters/inbound/kafka/testdata/workforce-scheduling.asyncapi.yaml",
+      "repo": "IQVO/workforce-scheduling",
+      "path": "apis/asyncapi.yaml",
+      "ref": "develop"
     }
   ]
 }

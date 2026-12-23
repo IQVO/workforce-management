@@ -1,0 +1,44 @@
+package main
+
+import (
+	"context"
+	"log/slog"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	inboundkafka "github.com/claudioed/workforce-management/internal/adapters/inbound/kafka"
+	"github.com/claudioed/workforce-management/internal/adapters/outbound/postgres"
+	"github.com/claudioed/workforce-management/internal/application/ports"
+	"github.com/claudioed/workforce-management/internal/application/usecases"
+	"github.com/claudioed/workforce-management/internal/composition"
+)
+
+// startQualificationConsumer builds and starts the qualification consumer of
+// ADR 0047: it keeps associate_qualifications, the local copy of
+// workforce-scheduling's QualificationGranted and QualificationRevoked, on the
+// stable group QUALIFICATION_CONSUMER_GROUP. Unlike the labour-plan consumer it
+// is OFF until that variable is set (nothing is deployed on the producer's side
+// yet, and an image must not fail to boot for a topic that does not exist): it
+// returns a nil consumer and a no-op cancel. Only this API binary starts it:
+// cmd/mcp and cmd/a2a read the copy and never consume. The claim on the
+// CloudEvents id and the save share one unit of work. The returned cancel
+// stops its Run goroutine; the step-4 shutdown action (consumerStopper) cancels
+// it and closes the consumer.
+func startQualificationConsumer(cfg bootConfig, pool *pgxpool.Pool, qualifications ports.QualificationCopy, uow ports.UnitOfWork, observer ports.QualificationObserver, logger *slog.Logger) (*inboundkafka.QualificationConsumer, context.CancelFunc) {
+	if cfg.qualificationGroup == "" {
+		logger.Info("qualification consumer disabled: QUALIFICATION_CONSUMER_GROUP is not set", "topic", inboundkafka.QualificationTopic)
+		return nil, func() {}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	record := &usecases.RecordQualification{
+		Qualifications: qualifications,
+		Processed:      postgres.NewQualificationConsumedEvents(pool),
+		UnitOfWork:     uow,
+	}
+	consumer := inboundkafka.NewQualificationConsumer(cfg.brokers, inboundkafka.QualificationTopic, cfg.qualificationGroup, record, observer, logger)
+	go func() {
+		logger.Info("qualification consumer running", "topic", inboundkafka.QualificationTopic, "group", cfg.qualificationGroup)
+		composition.RunConsumer(ctx, logger, "qualification", consumer.Run)
+	}()
+	return consumer, cancel
+}
