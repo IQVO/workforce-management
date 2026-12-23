@@ -210,3 +210,15 @@ func TestEvaluateIgnoresRevokedRecords(t *testing.T) {
 		t.Fatalf("Evaluate over revocations = %+v, want nothing", got)
 	}
 }
+
+// The copy never holds two rows of one name, but Evaluate is a pure function over
+// a slice: any exact-name record that holds qualifies, whatever its neighbours say.
+func TestEvaluateAnExactRecordThatHoldsQualifiesWhateverFollowsIt(t *testing.T) {
+	holds := grant(t, "pick", "2026-12-01", "2026-12-31", 4)
+	expired := grant(t, "pick", "2026-01-01", "2026-01-31", 2)
+	for _, records := range [][]Record{{holds, expired}, {expired, holds}} {
+		if got := Evaluate(records, "pick", "2026-12-15"); !got.Qualifies {
+			t.Fatalf("Evaluate(%v) = %+v, want it to qualify", records, got)
+		}
+	}
+}

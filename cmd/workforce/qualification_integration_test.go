@@ -120,7 +120,9 @@ func waitQualification(t *testing.T, db pgView, associate, name string, version 
 func TestQualificationCopyOnRealPostgresAndKafka(t *testing.T) {
 	_, dbURL := startPostgres(t)
 	_, brokers := startKafka(t)
-	for _, topic := range []string{topicCatalogue, topicLabor, topicQualification} {
+	// Every topic is created before the service writes (fleet kafka-testing rule),
+	// the dead-letter topic included.
+	for _, topic := range []string{topicCatalogue, topicLabor, topicQualification, topicQualificationDLQ} {
 		createTopic(t, brokers, topic)
 	}
 	t.Setenv("QUALIFICATION_CONSUMER_GROUP", "workforce-itest-qualifications")
