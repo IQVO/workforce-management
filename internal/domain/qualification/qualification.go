@@ -1,0 +1,165 @@
+// Package qualification holds this context's local copy of what
+// workforce-scheduling publishes about an associate's qualifications
+// (QualificationGranted and QualificationRevoked): one Record per associate and
+// qualification name, the window it is valid in, and the version the producer
+// gave it. workforce-scheduling owns the registry; this context only keeps the
+// highest version it was told and judges the AssignLabor gate against it. The
+// package never reads a clock: every question takes the day it is about.
+package qualification
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/claudioed/workforce-management/internal/domain/shared"
+)
+
+// ErrInvalidRecord marks a record that breaks the published contract: a missing
+// associate or name, a version below 1, a grant without a first day, an
+// inverted window, or a revocation that carries a window. It is a
+// deterministic failure: the same message can never become valid.
+var ErrInvalidRecord = errors.New("invalid qualification record")
+
+// Day is a calendar day, YYYY-MM-DD, with no time and no zone. The producer
+// states the days of a window as the site's local date and both ends are
+// inclusive. The fixed-width ISO form orders the same as the calendar, so days
+// compare as strings.
+type Day string
+
+const dayLayout = "2006-01-02"
+
+// ParseDay accepts exactly the YYYY-MM-DD spelling of a real calendar day.
+func ParseDay(s string) (Day, error) {
+	t, err := time.Parse(dayLayout, s)
+	if err != nil || t.Format(dayLayout) != s {
+		return "", fmt.Errorf("%w: %q is not a YYYY-MM-DD day", ErrInvalidRecord, s)
+	}
+	return Day(s), nil
+}
+
+// DayOf is the UTC calendar day of t. The producer judges a window against the
+// UTC day of its clock (its ADR 0010 decision 8) and this context's gate does
+// the same, so both sides agree around midnight.
+func DayOf(t time.Time) Day { return Day(t.UTC().Format(dayLayout)) }
+
+// Key identifies one row of the copy. Name is the qualification exactly as
+// published: it is never trimmed, never case-folded and never normalised, so
+// "pick", "Pick" and "PICK" are three keys (workforce-scheduling ADR 0010).
+type Key struct {
+	AssociateId shared.AssociateId
+	Name        string
+}
+
+// Record is one row of the copy: a grant (a window) or a revocation (a
+// tombstone) of one qualification, at the version of the producer's work
+// profile that produced it. A revocation carries no window.
+type Record struct {
+	Key        Key
+	ValidFrom  Day // first valid day, inclusive; empty for a revocation
+	ValidUntil Day // last valid day, inclusive; empty = does not expire
+	Version    int
+	Revoked    bool
+}
+
+// NewGrant builds the record of a QualificationGranted. validUntil is empty
+// for a qualification that does not expire.
+func NewGrant(associateId, name, validFrom, validUntil string, version int) (Record, error) {
+	r := Record{Key: Key{AssociateId: shared.AssociateId(associateId), Name: name}, Version: version}
+	from, err := ParseDay(validFrom)
+	if err != nil {
+		return Record{}, err
+	}
+	r.ValidFrom = from
+	if validUntil != "" {
+		until, err := ParseDay(validUntil)
+		if err != nil {
+			return Record{}, err
+		}
+		r.ValidUntil = until
+	}
+	return r, r.Validate()
+}
+
+// NewRevocation builds the record of a QualificationRevoked.
+func NewRevocation(associateId, name string, version int) (Record, error) {
+	r := Record{Key: Key{AssociateId: shared.AssociateId(associateId), Name: name}, Version: version, Revoked: true}
+	return r, r.Validate()
+}
+
+// Validate checks the rules this context relies on. Every failure wraps
+// ErrInvalidRecord. The name is checked for presence only: its bytes are kept
+// as published.
+func (r Record) Validate() error {
+	// An if chain rather than a switch: the mutation gate reads coverage per
+	// block and a case line has none.
+	if r.Key.AssociateId == "" || r.Key.Name == "" {
+		return fmt.Errorf("%w: associate and qualification name are required", ErrInvalidRecord)
+	}
+	if r.Version < 1 {
+		return fmt.Errorf("%w: version %d is below 1", ErrInvalidRecord, r.Version)
+	}
+	if r.Revoked {
+		if r.ValidFrom != "" || r.ValidUntil != "" {
+			return fmt.Errorf("%w: a revocation carries no window", ErrInvalidRecord)
+		}
+		return nil
+	}
+	if r.ValidFrom == "" {
+		return fmt.Errorf("%w: a grant needs its first valid day", ErrInvalidRecord)
+	}
+	if r.ValidUntil != "" && r.ValidUntil < r.ValidFrom {
+		return fmt.Errorf("%w: the window ends on %s, before it starts on %s", ErrInvalidRecord, r.ValidUntil, r.ValidFrom)
+	}
+	return nil
+}
+
+// Supersedes is the version guard: r replaces the stored row only when none
+// exists yet (found is false) or r's version is greater than the stored one.
+// An equal or lower version is a no-op, so a redelivered or reordered message
+// never rolls the copy back, and a grant older than a tombstone is refused.
+func (r Record) Supersedes(stored Record, found bool) bool {
+	return !found || r.Version > stored.Version
+}
+
+// Holds reports whether the record qualifies its associate on the given day:
+// it is not revoked and the day lies in the window, both ends inclusive.
+func (r Record) Holds(on Day) bool {
+	return !r.Revoked && r.ValidFrom <= on && (r.ValidUntil == "" || on <= r.ValidUntil)
+}
+
+// Decision is the answer of the copy to "does this associate hold this
+// certification on this day".
+type Decision struct {
+	// Qualifies is true when a non-revoked record named EXACTLY required
+	// holds on the day.
+	Qualifies bool
+	// CaseVariants lists the names of non-revoked records that equal required
+	// ignoring case but not byte for byte. They never qualify; they are
+	// reported only when Qualifies is false, so an operator can see a grant
+	// spelled "Pick" where the gate needs "pick".
+	CaseVariants []string
+}
+
+// Evaluate judges required (the certification string the gate needs, compared
+// byte for byte) against every record the copy holds for one associate.
+func Evaluate(records []Record, required string, on Day) Decision {
+	var d Decision
+	for _, r := range records {
+		if r.Revoked {
+			continue
+		}
+		if r.Key.Name == required {
+			d.Qualifies = d.Qualifies || r.Holds(on)
+			continue
+		}
+		if strings.EqualFold(r.Key.Name, required) {
+			d.CaseVariants = append(d.CaseVariants, r.Key.Name)
+		}
+	}
+	if d.Qualifies {
+		d.CaseVariants = nil
+	}
+	return d
+}
