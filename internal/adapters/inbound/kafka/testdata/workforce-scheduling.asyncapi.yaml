@@ -15,7 +15,7 @@ info:
     description: Events raised by the ScheduledShift aggregate.
   - name: associate
     description: Events raised by the WorkProfile aggregate of one associate.
-  - name: work-rule-policy
+  - name: workrulepolicy
     description: Events raised by the WorkRulePolicy aggregate of one site.
   - name: schedule
     description: Events raised by the WorkSchedule aggregate, the roster of one site for one period.
@@ -36,7 +36,7 @@ info:
 
     **Consumed.** `LabourPlanCommitted` of warehouse-planning (topic `warehouse.warehouse-planning.events`, type `com.warehouse.wes.warehouse-planning.labourplan.LabourPlanCommitted`, dataschema `urn:warehouse:warehouse-planning:events:LabourPlanCommitted:v1`), copied from the producer's own contract and pinned byte for byte (ADR 0014). It is kept in a local copy, applied only when its `version` is higher than the one held, and feeds the coverage when it names a `scheduled_shift_id`. Every other type on that topic is ignored; an unusable message goes to `warehouse.warehouse-planning.events.dlq`. ADR 0003 still plans the two attendance events and the process-path catalogue; each is added here when its consumer ships.
 
-    **Envelope (mandatory).** CloudEvents 1.0, structured content mode, Kafka header `content-type: application/cloudevents+json; charset=UTF-8`, and the W3C `traceparent` (and `tracestate`) of the request that raised the event. `specversion`, `id`, `source` (`/warehouse/workforce-scheduling`), `type`, `subject`, `time`, `datacontenttype` (`application/json`) and `dataschema` (`urn:warehouse:workforce-scheduling:events:<EventName>:v1`) are all required. Type = `com.warehouse.wms.workforce-scheduling.<entity>.<EventName>`, the entity being `shift`, `associate`, `work-rule-policy`, `schedule` or `coverage`. A breaking payload change is a new `.v2` type with its own dataschema, never a mutation. Dispatch on the full `type` and ignore unknown types.
+    **Envelope (mandatory).** CloudEvents 1.0, structured content mode, Kafka header `content-type: application/cloudevents+json; charset=UTF-8`, and the W3C `traceparent` (and `tracestate`) of the request that raised the event. `specversion`, `id`, `source` (`/warehouse/workforce-scheduling`), `type`, `subject`, `time`, `datacontenttype` (`application/json`) and `dataschema` (`urn:warehouse:workforce-scheduling:events:<EventName>:v1`) are all required. Type = `com.warehouse.wms.workforce-scheduling.<entity>.<EventName>`, the entity being `shift`, `associate`, `workrulepolicy`, `schedule` or `coverage`. A breaking payload change is a new `.v2` type with its own dataschema, never a mutation. Dispatch on the full `type` and ignore unknown types.
 
     **What a consumer must do.** Delivery is at-least-once, and a parked event that an operator re-arms can arrive after newer events of its shift, so receive order is not the order of events. (1) **Dedupe by the CloudEvents `id`.** (2) **Keep the highest `version` per `scheduled_shift_id`**: apply an event only when its `version` is higher than the one held, and never apply by receive order or receive time. (3) **Tombstone a cancel that arrives first**: `ShiftCancelled` carries the site, the date, the code and the `version`, so a consumer that has never seen the shift records it as cancelled at that version, and a later `ShiftScheduled` of a lower version is refused. `ShiftCancelled` is terminal: no higher-versioned `ShiftScheduled` follows it.
 
@@ -110,7 +110,7 @@ operations:
     tags:
     - name: shift
     - name: associate
-    - name: work-rule-policy
+    - name: workrulepolicy
     - name: schedule
     - name: coverage
     channel:
@@ -321,7 +321,7 @@ components:
       name: WorkRulePolicyChanged
       title: WorkRulePolicyChanged
       summary: The work rules of a site were defined, or changed.
-      description: CloudEvents 1.0 structured event of type `com.warehouse.wms.workforce-scheduling.work-rule-policy.WorkRulePolicyChanged`. The whole policy of the site and the `version` the command produced; the first definition has `version` 1 and each change raises it by one. Keep the highest `version` per `site`.
+      description: CloudEvents 1.0 structured event of type `com.warehouse.wms.workforce-scheduling.workrulepolicy.WorkRulePolicyChanged`. The whole policy of the site and the `version` the command produced; the first definition has `version` 1 and each change raises it by one. Keep the highest `version` per `site`.
       contentType: application/cloudevents+json
       headers:
         $ref: '#/components/schemas/EventHeaders'
@@ -338,7 +338,7 @@ components:
           specversion: '1.0'
           id: 9f7c2a1e-4b3d-4c5a-8e6f-1a2b3c4d5e08
           source: /warehouse/workforce-scheduling
-          type: com.warehouse.wms.workforce-scheduling.work-rule-policy.WorkRulePolicyChanged
+          type: com.warehouse.wms.workforce-scheduling.workrulepolicy.WorkRulePolicyChanged
           subject: WH1
           datacontenttype: application/json
           dataschema: urn:warehouse:workforce-scheduling:events:WorkRulePolicyChanged:v1
@@ -357,7 +357,7 @@ components:
           specversion: '1.0'
           id: 9f7c2a1e-4b3d-4c5a-8e6f-1a2b3c4d5e09
           source: /warehouse/workforce-scheduling
-          type: com.warehouse.wms.workforce-scheduling.work-rule-policy.WorkRulePolicyChanged
+          type: com.warehouse.wms.workforce-scheduling.workrulepolicy.WorkRulePolicyChanged
           subject: WH1
           datacontenttype: application/json
           dataschema: urn:warehouse:workforce-scheduling:events:WorkRulePolicyChanged:v1
@@ -1325,7 +1325,7 @@ components:
           const: /warehouse/workforce-scheduling
         type:
           type: string
-          const: com.warehouse.wms.workforce-scheduling.work-rule-policy.WorkRulePolicyChanged
+          const: com.warehouse.wms.workforce-scheduling.workrulepolicy.WorkRulePolicyChanged
         subject:
           type: string
           minLength: 1
