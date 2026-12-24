@@ -28,6 +28,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/testcontainers/testcontainers-go"
 	tcpostgres "github.com/testcontainers/testcontainers-go/modules/postgres"
 	"github.com/testcontainers/testcontainers-go/wait"
@@ -181,6 +182,7 @@ type wired struct {
 	publisher   *events.LogPublisher
 	uow         *postgres.UnitOfWork
 	clock       fixedClock
+	pool        *pgxpool.Pool
 }
 
 // newWiredUsecases opens the pool for a fresh private database and returns
@@ -201,6 +203,7 @@ func newWiredUsecases(t *testing.T) *wired {
 		publisher:   events.NewLogPublisher(nil),
 		uow:         postgres.NewUnitOfWork(pool),
 		clock:       fixedClock{time.Date(2026, 10, 9, 12, 0, 0, 0, time.UTC)},
+		pool:        pool,
 	}
 }
 

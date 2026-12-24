@@ -171,6 +171,7 @@ Env vars:
 | `DATABASE_URL` | **yes** | — | Postgres connection string; boot error `DATABASE_URL is required: this context runs on real Postgres` without it |
 | `KAFKA_BROKERS` | **yes** | — | comma-separated broker list; boot error `KAFKA_BROKERS is required: this context runs on real Kafka` without it. Used by the outbox relay, the catalogue and labor-performance consumers and `/readyz` |
 | `LABOUR_PLAN_CONSUMER_GROUP` | **yes** | — | stable consumer group of the labour-plan copy on `warehouse.warehouse-planning.events` (`LabourPlanCommitted` only; poison to `warehouse.warehouse-planning.events.dlq`; [ADR 0043](docs/docs/adr/0043-propose-heads-from-the-published-labour-plan.md)); chart `labourPlan.consumerGroup`, default `workforce-management-labour-plans`; boot error without it |
+| `QUALIFICATION_CONSUMER_GROUP` | no | — (consumer off) | stable consumer group of the qualification copy on `warehouse.workforce-scheduling.events` (`QualificationGranted` and `QualificationRevoked` only; poison to `warehouse.workforce-scheduling.events.dlq`; [ADR 0047](docs/docs/adr/0047-associate-qualifications-as-a-local-copy.md)); unset = no consumer and the legacy certification list decides the AssignLabor gate alone; chart `qualification.consumerGroup`, empty by default |
 | `HTTP_ADDR` | no | `:8080` | listen address |
 | `MIGRATIONS_PATH` | no | `migrations` | path to golang-migrate SQL files |
 | `MIGRATIONS_DATABASE_URL` | no | `DATABASE_URL` | direct (non-PgBouncer) connection string used ONLY by the boot-time golang-migrate step ([ADR-0025](docs/docs/adr/0025-migrations-direct-postgres-connection.md)); the request pool always uses `DATABASE_URL` |
@@ -321,7 +322,8 @@ All bodies are JSON. `{id}` and `{pathId}` are path parameters.
 curl -X POST localhost:8080/associates/assoc-1/shift-starts \
   -d '{"certifications":["pack"],"siteCode":"WH1"}'
 
-# Add a certification
+# Add a certification. DEPRECATED (ADR 0047): workforce-scheduling owns the
+# qualification registry; the route keeps working and answers `Deprecation: true`.
 curl -X POST localhost:8080/associates/assoc-1/certifications \
   -d '{"certification":"hazmat"}'
 

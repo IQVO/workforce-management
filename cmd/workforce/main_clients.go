@@ -40,6 +40,19 @@ func newLaborMetrics(logger *slog.Logger) ports.LaborMetrics {
 	return laborMetrics
 }
 
+// newQualificationObserver wires the qualification counters, the last-applied
+// gauge and the case-mismatch WARN (ADR 0047) behind
+// ports.QualificationObserver. Errors are non-fatal: nil means this process
+// runs without them, never without the gate or the consumer.
+func newQualificationObserver(logger *slog.Logger) ports.QualificationObserver {
+	observer, err := telemetry.NewQualificationObserver(logger)
+	if err != nil {
+		logger.Warn("qualification metrics unavailable; the gate and the consumer will run without them", "error", err)
+		return nil
+	}
+	return observer
+}
+
 // newMeasuredRateClients selects the MeasuredRateClient implementation from
 // the validated LABOR_PERFORMANCE_MODE (kafka-cache, the default, or http as
 // the REST rollback; permissive no longer exists, ADR-0038). "kafka-cache"

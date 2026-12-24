@@ -34,9 +34,13 @@ type workforceRepos struct {
 	// labourRequirements is the local copy of warehouse-planning's
 	// LabourPlanCommitted (ADR 0043).
 	labourRequirements *postgres.LabourRequirementRepo
-	publisher          ports.EventPublisher
-	relay              *postgres.OutboxRelay
-	uow                ports.UnitOfWork
+	// qualifications is the local copy of workforce-scheduling's qualification
+	// events (ADR 0047): written by the qualification consumer, read by the
+	// AssignLabor gate.
+	qualifications *postgres.QualificationRepo
+	publisher      ports.EventPublisher
+	relay          *postgres.OutboxRelay
+	uow            ports.UnitOfWork
 }
 
 // wireRepos builds the Postgres repositories, the transactional-outbox event
@@ -60,6 +64,7 @@ func wireRepos(pool *pgxpool.Pool, brokers []string, logger *slog.Logger) (*work
 		shiftPlans:         shiftPlans,
 		assignments:        postgres.NewAssignmentRepo(pool),
 		labourRequirements: postgres.NewLabourRequirementRepo(pool),
+		qualifications:     postgres.NewQualificationRepo(pool),
 		publisher:          built.Publisher,
 		relay:              built.Relay,
 		uow:                postgres.NewUnitOfWork(pool),

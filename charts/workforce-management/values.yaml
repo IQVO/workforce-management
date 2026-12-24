@@ -256,6 +256,19 @@ kafka:
 labourPlan:
   consumerGroup: "workforce-management-labour-plans"
 
+# The api's qualification consumer (ADR 0047): it keeps associate_qualifications,
+# the local copy of workforce-scheduling's QualificationGranted and
+# QualificationRevoked, on a STABLE, shared Kafka consumer group. OFF by default:
+# empty means the consumer is not started and the AssignLabor gate reads an empty
+# copy (the legacy certification list decides alone, as before). Set a group id
+# (e.g. workforce-management-qualifications) only after workforce-scheduling's
+# topic warehouse.workforce-scheduling.events exists. Rendered as
+# QUALIFICATION_CONSUMER_GROUP into the api Deployment only (cmd/mcp and cmd/a2a
+# read the copy and never consume). Unlike labourPlan.consumerGroup, an empty
+# value is valid.
+qualification:
+  consumerGroup: ""
+
 # OpenTelemetry. Traces and metrics are PUSHED over OTLP/gRPC to a Collector;
 # there is no scrape endpoint on the pod. Export is non-blocking, so pointing
 # this at an unreachable Collector degrades to "telemetry dropped", never to a

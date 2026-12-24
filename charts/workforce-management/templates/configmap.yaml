@@ -29,3 +29,5 @@ data:
   # LABOUR_PLAN_CONSUMER_GROUP is mandatory for cmd/workforce (ADR 0043); the
   # api Deployment also sets it explicitly. Only the api mounts this ConfigMap.
   LABOUR_PLAN_CONSUMER_GROUP: {{ .Values.labourPlan.consumerGroup | quote }}
+  # QUALIFICATION_CONSUMER_GROUP is optional (ADR 0047): empty = the consumer is off.
+  QUALIFICATION_CONSUMER_GROUP: {{ .Values.qualification.consumerGroup | default "" | quote }}

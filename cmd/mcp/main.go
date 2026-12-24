@@ -90,8 +90,12 @@ type repos struct {
 	// plan (ADR 0043). This binary only READS it: cmd/workforce runs the
 	// consumer that writes it.
 	labourRequirements ports.LabourRequirements
-	pool               *pgxpool.Pool
-	uow                ports.UnitOfWork
+	// qualifications is the local copy of workforce-scheduling's qualification
+	// events (ADR 0047). This binary only READS it, for the AssignLabor gate:
+	// cmd/workforce runs the consumer that writes it.
+	qualifications ports.QualificationCopy
+	pool           *pgxpool.Pool
+	uow            ports.UnitOfWork
 }
 
 // bootConfig is the mandatory configuration of cmd/mcp: real Postgres and
@@ -164,6 +168,7 @@ func newRepos(ctx context.Context, logger *slog.Logger, databaseURL, migrationsD
 		shiftPlans:         postgres.NewShiftPlanRepo(pool),
 		assignments:        postgres.NewAssignmentRepo(pool),
 		labourRequirements: postgres.NewLabourRequirementRepo(pool),
+		qualifications:     postgres.NewQualificationRepo(pool),
 		pool:               pool,
 		uow:                postgres.NewUnitOfWork(pool),
 	}, func() { pool.Close() }, nil
@@ -199,6 +204,19 @@ func newLaborMetrics(logger *slog.Logger) ports.LaborMetrics {
 	return laborMetrics
 }
 
+// newQualificationObserver wires the SAME qualification counters and WARN
+// cmd/workforce gives its HTTP-triggered AssignLabor (ADR 0047), so the gate
+// source of an agent-triggered assignment is counted on the identical
+// instrument. Errors are non-fatal: nil means "not observed".
+func newQualificationObserver(logger *slog.Logger) ports.QualificationObserver {
+	observer, err := telemetry.NewQualificationObserver(logger)
+	if err != nil {
+		logger.Warn("qualification metrics unavailable; the gate will run without them", "error", err)
+		return nil
+	}
+	return observer
+}
+
 // buildDeps wires the MCP adapter's use cases with the SAME publisher, clock,
 // UnitOfWork and catalogue the HTTP service gives them: GetStaffingGap and
 // ProposePathPlan (read) and AssignLabor (write). AssignLabor also gets the
@@ -209,7 +227,7 @@ func buildDeps(r repos, publisher ports.EventPublisher, catalogue ports.PathCata
 	return inboundmcp.Deps{
 		GetStaffingGap:  &usecases.GetStaffingGap{ShiftPlans: r.shiftPlans, Assignments: r.assignments, Events: publisher, Clock: sysClock, UnitOfWork: r.uow},
 		ProposePathPlan: &usecases.ProposePathPlan{Events: publisher, Clock: sysClock, UnitOfWork: r.uow, Requirements: r.labourRequirements},
-		AssignLabor:     &usecases.AssignLabor{Associates: r.associates, Assignments: r.assignments, Events: publisher, Clock: sysClock, MaxHoursPerShift: maxHoursPerShift, Catalogue: catalogue, Metrics: newLaborMetrics(logger), UnitOfWork: r.uow},
+		AssignLabor:     &usecases.AssignLabor{Associates: r.associates, Assignments: r.assignments, Events: publisher, Clock: sysClock, MaxHoursPerShift: maxHoursPerShift, Catalogue: catalogue, Qualifications: r.qualifications, QualificationObserver: newQualificationObserver(logger), Metrics: newLaborMetrics(logger), UnitOfWork: r.uow},
 		Catalogue:       catalogue,
 	}
 }

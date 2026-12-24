@@ -113,6 +113,10 @@ spec:
             # mandatory, no default in the binary; only this api runs it.
             - name: LABOUR_PLAN_CONSUMER_GROUP
               value: {{ .Values.labourPlan.consumerGroup | quote }}
+            # The qualification consumer's stable, shared group (ADR 0047):
+            # optional, empty = the consumer is off; only this api runs it.
+            - name: QUALIFICATION_CONSUMER_GROUP
+              value: {{ .Values.qualification.consumerGroup | default "" | quote }}
             {{- if .Values.otel.enabled }}
             - name: OTEL_EXPORTER_OTLP_ENDPOINT
               value: {{ .Values.otel.endpoint | quote }}
