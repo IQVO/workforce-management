@@ -11,6 +11,22 @@ application: ../application.yaml
 
 interactions:
   # --- StartAssociateShift
+  - id: start-associate-shift-publish-associate-shift-started
+    technology: event.publish
+    operation:
+      asset: workforce-management/asyncapi
+      id: consumeWorkforceEvents
+      effect: write
+      event: { channel: warehouse.workforce.events, type: com.warehouse.wes.workforce-management.associate.AssociateShiftStarted }
+    business:
+      capability: workforce.associate-roster
+      process: associate-shift-start
+      useCase: StartAssociateShift
+      triggers:
+        - { kind: api, via: rest, ref: startAssociateShift, actor: "human:shift-supervisor" }
+      purpose: Announce that an associate clocked in at a site, so another context can compare attendance with the schedule (ADR 0046).
+      criticality: best-effort
+      onFailure: outbox-retry
   - id: start-associate-shift-publish-associate-shift-started-analytics
     technology: event.publish
     operation:
@@ -83,6 +99,22 @@ interactions:
       onFailure: outbox-retry
 
   # --- EndAssociateShift
+  - id: end-associate-shift-publish-associate-shift-ended
+    technology: event.publish
+    operation:
+      asset: workforce-management/asyncapi
+      id: consumeWorkforceEvents
+      effect: write
+      event: { channel: warehouse.workforce.events, type: com.warehouse.wes.workforce-management.associate.AssociateShiftEnded }
+    business:
+      capability: workforce.associate-roster
+      process: associate-shift-end
+      useCase: EndAssociateShift
+      triggers:
+        - { kind: api, via: rest, ref: endAssociateShift, actor: "human:shift-supervisor" }
+      purpose: Announce that an associate clocked out, so another context can compare attendance with the schedule (ADR 0046).
+      criticality: best-effort
+      onFailure: outbox-retry
   - id: end-associate-shift-publish-associate-shift-ended-analytics
     technology: event.publish
     operation:
