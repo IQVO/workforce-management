@@ -191,12 +191,13 @@ func TestQualificationConsumerIgnoresTheProducersWorkRulePolicyEvent(t *testing.
 	}
 }
 
-// The roster events (a published work schedule and its amendments) share the
+// The roster events (a published work schedule and its amendments) and the
+// coverage event (its ADR 0014) share the
 // topic too. Qualifications do not depend on them, so every example decodes to
 // "not ours".
 func TestQualificationConsumerIgnoresTheProducersRosterEvents(t *testing.T) {
 	s := loadPinnedScheduling(t)
-	for _, msg := range []string{"SchedulePublished", "AssociateScheduled", "AssociateUnscheduled"} {
+	for _, msg := range []string{"SchedulePublished", "AssociateScheduled", "AssociateUnscheduled", "CoverageGapDetected"} {
 		examples := s.Components.Messages[msg].Examples
 		if len(examples) == 0 {
 			t.Fatalf("the pinned spec carries no %s example", msg)
@@ -216,7 +217,7 @@ func TestEveryMessageOfThePinnedChannelIsConsumedOrDeliberatelyIgnored(t *testin
 	s := loadPinnedScheduling(t)
 	consumed := []string{"QualificationGranted", "QualificationRevoked"}
 	ignored := []string{"ShiftScheduled", "ShiftCancelled", "WorkRulePolicyChanged",
-		"SchedulePublished", "AssociateScheduled", "AssociateUnscheduled"}
+		"SchedulePublished", "AssociateScheduled", "AssociateUnscheduled", "CoverageGapDetected"}
 	for name := range s.Channels["workforceSchedulingEvents"].Messages {
 		if !slices.Contains(consumed, name) && !slices.Contains(ignored, name) {
 			t.Errorf("the pinned channel carries %s: decide whether this consumer acts on it or add it to the ignored list with its own test", name)
