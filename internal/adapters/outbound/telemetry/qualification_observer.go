@@ -3,6 +3,7 @@ package telemetry
 import (
 	"context"
 	"log/slog"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -107,22 +108,31 @@ func NewQualificationObserver(logger *slog.Logger) (*QualificationObserver, erro
 // Close unregisters the gauge callback.
 func (o *QualificationObserver) Close() error { return o.registered.Unregister() }
 
-// CaseMismatch implements ports.QualificationObserver.
+// CaseMismatch implements ports.QualificationObserver. Every value that came
+// from an event or from the REST path is stripped of its line breaks inline,
+// right before the logger call, then of the rest of the control characters and
+// bounded (sanitizeLog).
 func (o *QualificationObserver) CaseMismatch(ctx context.Context, associateId shared.AssociateId, required string, held []string) {
 	o.mismatch.Add(ctx, 1)
-	safeHeld := make([]string, len(held))
+	associate := strings.ReplaceAll(strings.ReplaceAll(string(associateId), "\n", ""), "\r", "")
+	requiredName := strings.ReplaceAll(strings.ReplaceAll(required, "\n", ""), "\r", "")
+	heldNames := make([]string, len(held))
 	for i, name := range held {
-		safeHeld[i] = sanitizeLog(name)
+		heldNames[i] = sanitizeLog(strings.ReplaceAll(strings.ReplaceAll(name, "\n", ""), "\r", ""))
 	}
 	o.logger.WarnContext(ctx, "qualification name differs from the required certification only by case; nothing is granted (names are compared byte for byte)",
-		"associate_id", sanitizeLog(string(associateId)), "required", sanitizeLog(required), "held", safeHeld)
+		"associate_id", sanitizeLog(associate), "required", sanitizeLog(requiredName), "held", heldNames)
 }
 
-// CopyReadFailed implements ports.QualificationObserver.
+// CopyReadFailed implements ports.QualificationObserver. The associate id and
+// the error text are stripped of their line breaks inline, right before the
+// logger call, then of the rest of the control characters and bounded.
 func (o *QualificationObserver) CopyReadFailed(ctx context.Context, associateId shared.AssociateId, err error) {
 	o.readFailed.Add(ctx, 1)
+	associate := strings.ReplaceAll(strings.ReplaceAll(string(associateId), "\n", ""), "\r", "")
+	cause := strings.ReplaceAll(strings.ReplaceAll(err.Error(), "\n", ""), "\r", "")
 	o.logger.WarnContext(ctx, "the qualification copy could not be read; the legacy certification list decided, so nothing is refused or granted differently",
-		"associate_id", sanitizeLog(string(associateId)), "error", sanitizeLog(err.Error()))
+		"associate_id", sanitizeLog(associate), "error", sanitizeLog(cause))
 }
 
 // GateSource implements ports.QualificationObserver.
