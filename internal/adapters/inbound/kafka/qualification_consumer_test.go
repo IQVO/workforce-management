@@ -292,13 +292,13 @@ func TestQualificationConsumer_IgnoresTheWorkRulePolicyEvent(t *testing.T) {
 }
 
 // The producer's own roster examples (a publication, an assignment, a late
-// assignment, a removal), on the shared topic: committed past, nothing saved,
+// assignment, a removal) and its coverage gaps, on the shared topic: committed past, nothing saved,
 // nothing dead-lettered, no outcome counted.
 func TestQualificationConsumer_IgnoresTheRosterEvents(t *testing.T) {
 	s := loadPinnedScheduling(t)
 	h := newQualificationHarness(t)
 	n := 0
-	for _, msg := range []string{"SchedulePublished", "AssociateScheduled", "AssociateUnscheduled"} {
+	for _, msg := range []string{"SchedulePublished", "AssociateScheduled", "AssociateUnscheduled", "CoverageGapDetected"} {
 		examples := s.Components.Messages[msg].Examples
 		if len(examples) == 0 {
 			t.Fatalf("the pinned spec carries no %s example", msg)
