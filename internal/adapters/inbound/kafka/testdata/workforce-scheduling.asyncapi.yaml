@@ -405,6 +405,27 @@ components:
             version: 4
             assignment_count: 2
             occurred_at: '2026-12-01T13:00:00Z'
+      - name: published-by-agent
+        summary: The same publication made by an agent through MCP; `initiated_by` is present only then.
+        payload:
+          specversion: '1.0'
+          id: 9f7c2a1e-4b3d-4c5a-8e6f-1a2b3c4d5e10
+          source: /warehouse/workforce-scheduling
+          type: com.warehouse.wms.workforce-scheduling.schedule.SchedulePublished
+          subject: WH1/2026-12-21/2027-01-17
+          datacontenttype: application/json
+          dataschema: urn:warehouse:workforce-scheduling:events:SchedulePublished:v1
+          time: '2026-12-01T13:00:00Z'
+          data:
+            site: WH1
+            from: '2026-12-21'
+            to: '2027-01-17'
+            version: 2
+            assignment_count: 0
+            occurred_at: '2026-12-01T13:00:00Z'
+            initiated_by:
+              agent: planner-7
+              via: mcp
     AssociateScheduled:
       x-no-consumer-reason: 'pending: workforce-management is the intended consumer (ADR 0013): it keeps a copy of the roster per associate and shift and declares this type in its own asyncapi when its consumer lands, and this reason is deleted then'
       name: AssociateScheduled
@@ -968,6 +989,24 @@ components:
           type: string
           format: date-time
           description: When the publication was received (UTC); equal to the CloudEvents time.
+        initiated_by:
+          type: object
+          description: "Present only when an agent published the schedule through an agent surface (MCP); a publication made through the REST API never carries it. It is attribution, not authority: nothing in this context decides anything from it. Absent means the publication was not agent-initiated."
+          required:
+          - agent
+          - via
+          additionalProperties: false
+          properties:
+            agent:
+              type: string
+              minLength: 1
+              maxLength: 128
+              description: The id of the calling agent, a free label the caller supplied (1 to 128 characters, trimmed).
+            via:
+              type: string
+              minLength: 1
+              maxLength: 16
+              description: "The agent surface the call arrived through, stamped by the adapter and never by the caller: `mcp` today. A reader must tolerate a value it does not know."
     AssociateScheduledData:
       type: object
       description: One assignment of a schedule, announced when it is published or added to a published schedule.
