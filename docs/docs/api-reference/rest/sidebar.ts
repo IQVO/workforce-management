@@ -23,8 +23,8 @@ const sidebar: SidebarsConfig = {
         {
           type: "doc",
           id: "api-reference/rest/certify-associate",
-          label: "Add a certification to an associate",
-          className: "api-method post",
+          label: "DEPRECATED -- qualifications are owned by workforce-scheduling. Add a certification to an associate",
+          className: "menu__list-item--deprecated api-method post",
         },
         {
           type: "doc",

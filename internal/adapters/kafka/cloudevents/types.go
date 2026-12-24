@@ -36,4 +36,11 @@ const (
 	// requirement per site, shift and path (its ADR 0023; consumed here by
 	// ADR 0043). The only type the labour-plan consumer acts on.
 	TypeLabourPlanCommitted = "com.warehouse.wes.warehouse-planning.labourplan.LabourPlanCommitted"
+	// TypeQualificationGranted and TypeQualificationRevoked are
+	// workforce-scheduling's qualification facts (its ADR 0011, consumed here
+	// by ADR 0047): subject and Kafka key = the associate id. Note the
+	// producer's subdomain segment is wms, not wes. Those two are the only
+	// types the qualification consumer acts on.
+	TypeQualificationGranted = "com.warehouse.wms.workforce-scheduling.associate.QualificationGranted"
+	TypeQualificationRevoked = "com.warehouse.wms.workforce-scheduling.associate.QualificationRevoked"
 )

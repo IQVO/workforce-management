@@ -78,8 +78,10 @@ info:
     it. Removing `building_id` is a future breaking change with its own ADR.
 
     **Which events leave the process on which topic.** The integration topic
-    `warehouse.workforce.events` carries **only** `ShiftPlanCommitted`, fanned
-    out into one message per `PathPlan` line. Every event in this catalog is
+    `warehouse.workforce.events` carries `ShiftPlanCommitted`, fanned out into
+    one message per `PathPlan` line, and (ADR 0046, additive) the two attendance
+    events `AssociateShiftStarted` and `AssociateShiftEnded`, one message each.
+    Nothing else is on it. Every event in this catalog is
     published to the internal analytics topic
     `warehouse.workforce.analytics` (consumed by this service's own analytics
     projector, ADR-0010). Each message below pins its exact `type` and
@@ -142,15 +144,20 @@ channels:
         `type` context attribute, which follows
         `com.warehouse.wes.workforce-management.<entity>.<EventName>`.
 
-        Only `ShiftPlanCommitted` is published to this topic, fanned out into
-        one message per `PathPlan` line of the committed plan, each with its
-        own unique `id`. The remaining messages listed here are published to
-        the analytics topic only — see each message's description.
+        Two kinds of message are published to this topic: `ShiftPlanCommitted`,
+        fanned out into one message per `PathPlan` line of the committed plan,
+        each with its own unique `id`; and the attendance events
+        `AssociateShiftStarted` and `AssociateShiftEnded`, one message each,
+        keyed by the associate id (ADR 0046). The remaining messages listed
+        here are published to the analytics topic only — see each message's
+        description.
       tags:
         - name: workforce-management
       message:
         oneOf:
           - $ref: "#/components/messages/ShiftPlanCommitted"
+          - $ref: "#/components/messages/AssociateShiftStartedIntegration"
+          - $ref: "#/components/messages/AssociateShiftEndedIntegration"
 
   warehouse.workforce.analytics:
     description: |
@@ -289,6 +296,60 @@ channels:
       message:
         $ref: "#/components/messages/LabourPlanCommitted"
 
+  warehouse.workforce-scheduling.events:
+    description: |
+      workforce-scheduling's integration topic (its ADR 0009; the
+      `QualificationTopic` constant in
+      `internal/adapters/inbound/kafka/qualification_consumer.go`), CONSUMED by
+      this service, not published: `source=/warehouse/workforce-scheduling`,
+      key and `subject` = the associate id. This service acts ONLY on
+      `QualificationGranted` and `QualificationRevoked` (ADR 0047) and commits
+      past every other type on the topic (`ShiftScheduled`, `ShiftCancelled`).
+      The consumer runs in `cmd/workforce` only, on the STABLE, shared consumer
+      group of the OPTIONAL `QUALIFICATION_CONSUMER_GROUP` (unset = the
+      consumer is off), starting a new group at the earliest offset;
+      `cmd/mcp` and `cmd/a2a` read the copy and never consume. This channel
+      mirrors workforce-scheduling's own apis/asyncapi.yaml read-only, which is
+      pinned in `contracts/pinned.json`.
+    subscribe:
+      operationId: consumeWorkforceSchedulingEvents
+      summary: Keep the local copy of the associates' qualifications current.
+      description: |
+        Upsert `associate_qualifications` (one row per `associate_id` and
+        `qualification`, the name compared byte for byte: never trimmed,
+        never case-folded, never normalised) only when the message's
+        `version` is greater than the one held FOR THAT NAME; an equal or lower
+        version is a no-op. `version` belongs to the producer's whole work
+        profile, so a lower-versioned grant of another name is still news and
+        the versions received are not consecutive. A `QualificationRevoked`
+        that arrives before its grant is stored as a tombstone at its version:
+        a later grant of a lower or equal version is refused, a higher one
+        grants again. A qualification expires by its dates: nothing is
+        published when `valid_until` passes, and the AssignLabor gate compares
+        the window (both ends inclusive; `valid_until` absent = does not
+        expire) with the UTC day of its clock, an interim limit until the
+        gate takes the shift's local date (ADR 0047). The claim on the
+        CloudEvents `id` and the upsert commit in one transaction, so a
+        redelivery is a no-op. A message that is not a valid CloudEvents 1.0
+        event or that breaks the contract (a `dataschema` other than the v1
+        URN of its own type, a subject that is not the associate id, a name or
+        an associate id that is not 1-64 bytes of text without a control
+        character or U+FFFD, a version outside 1..2147483647, a grant without
+        a valid `valid_from`, an inverted window) is dead-lettered at once to
+        `warehouse.workforce-scheduling.events.dlq`, counted as poison and
+        committed past. A failure that is not the message's fault (the
+        database is unreachable) is retried with a capped backoff and the
+        offset stays uncommitted: it is never dead-lettered. Read by the AssignLabor gate
+        (POST /associates/{id}/assignments), which accepts the union of this
+        copy and the deprecated certification list.
+      tags:
+        - name: workforce-scheduling
+          description: Consumed from the workforce-scheduling bounded context.
+      message:
+        oneOf:
+          - $ref: "#/components/messages/QualificationGranted"
+          - $ref: "#/components/messages/QualificationRevoked"
+
 components:
   messages:
     ShiftPlanCommitted:
@@ -303,8 +364,9 @@ components:
         hours.
 
         **Published to `warehouse.workforce.events`.** This is the only
-        domain event on the integration topic; wes-work-planning dispatches on
-        its exact `type`. The adapter loads the committed
+        plan event on the integration topic (the attendance events
+        `AssociateShiftStarted` and `AssociateShiftEnded` share it, ADR 0046);
+        wes-work-planning dispatches on its exact `type`. The adapter loads the committed
         plan through the `ShiftPlanRepo` and **fans the single domain event
         out into one Kafka message per `PathPlan` line** — a plan committed
         with three path lines produces three messages on
@@ -343,6 +405,82 @@ components:
               planned_heads: 3
               planned_rate: 50
               planned_hours: 24
+
+    AssociateShiftStartedIntegration:
+      x-no-consumer-reason: "pending: intended consumer workforce-scheduling (workforce-management ADR 0046) is not built or registered yet; it must declare the type in its asyncapi"
+      name: AssociateShiftStarted
+      title: Associate shift started (integration)
+      summary: An associate's roster entry opened at a site; the clock-in fact other contexts compare with their schedule.
+      description: |
+        Published to `warehouse.workforce.events` (ADR 0046, additive). The
+        integration form of the event: same `type` as the analytics message,
+        `dataschema` `urn:warehouse:workforce-management:events:AssociateShiftStarted:v1`
+        and a payload of the associate and, when known, the site. The
+        certifications held at shift start are not carried; they are not an
+        attendance fact. `time` is when the roster entry was created.
+
+        Kafka key and `subject` are the associate id. One message per
+        occurrence, with an `id` minted once and persisted with the outbox row.
+        `site_code` is omitted when the site is unknown (a roster entry
+        created before the site was recorded): consumers must treat absence as
+        "unknown", never as a site and never as "all sites". No shift key is
+        carried: a roster entry has none; a consumer matches the associate and
+        site to its own shift window by `time`.
+      contentType: application/cloudevents+json
+      tags:
+        - name: associate
+        - name: workforce-management
+      payload:
+        $ref: "#/components/schemas/AssociateShiftStartedIntegrationEvent"
+      examples:
+        - name: clockedInAtSite
+          summary: Associate A-1001 starts a shift at site BLD1.
+          payload:
+            specversion: "1.0"
+            id: "7a3e1c9d-2b4f-4e8a-91d6-0c5b8f2a6d13"
+            source: "/warehouse/workforce-management"
+            type: "com.warehouse.wes.workforce-management.associate.AssociateShiftStarted"
+            subject: "A-1001"
+            time: "2026-08-21T22:05:00Z"
+            datacontenttype: "application/json"
+            dataschema: "urn:warehouse:workforce-management:events:AssociateShiftStarted:v1"
+            data:
+              associate_id: "A-1001"
+              site_code: "BLD1"
+
+    AssociateShiftEndedIntegration:
+      x-no-consumer-reason: "pending: intended consumer workforce-scheduling (workforce-management ADR 0046) is not built or registered yet; it must declare the type in its asyncapi"
+      name: AssociateShiftEnded
+      title: Associate shift ended (integration)
+      summary: An associate's roster entry closed at a site; the clock-out fact other contexts compare with their schedule.
+      description: |
+        Published to `warehouse.workforce.events` (ADR 0046, additive). The
+        integration form of the event, `dataschema`
+        `urn:warehouse:workforce-management:events:AssociateShiftEnded:v1`.
+        Same keying, `site_code` and unknown-site rules as
+        `AssociateShiftStartedIntegration`. Ending an already-ended shift
+        raises nothing, so there is at most one such message per roster entry.
+      contentType: application/cloudevents+json
+      tags:
+        - name: associate
+        - name: workforce-management
+      payload:
+        $ref: "#/components/schemas/AssociateShiftEndedIntegrationEvent"
+      examples:
+        - name: clockedOutAtSite
+          summary: Associate A-1001 ends the shift at site BLD1.
+          payload:
+            specversion: "1.0"
+            id: "b81d4f6a-3c27-4a95-8e0b-5d9a1c7e4f20"
+            source: "/warehouse/workforce-management"
+            type: "com.warehouse.wes.workforce-management.associate.AssociateShiftEnded"
+            subject: "A-1001"
+            time: "2026-08-22T06:00:00Z"
+            datacontenttype: "application/json"
+            dataschema: "urn:warehouse:workforce-management:events:AssociateShiftEnded:v1"
+            data:
+              associate_id: "A-1001"
+              site_code: "BLD1"
 
     ShiftPlanCommittedAnalytics:
       name: ShiftPlanCommitted
@@ -485,9 +623,11 @@ components:
         qualification gate for assignment: an associate untrained on a path
         cannot be placed on it.
 
-        **Not on the integration topic.** Published only to the internal
-        analytics topic `warehouse.workforce.analytics` (dataschema
-        `urn:warehouse:workforce-management:analytics:<EventName>:v1`).
+        **Analytics form.** This message is the analytics-topic form
+        (`warehouse.workforce.analytics`, dataschema
+        `urn:warehouse:workforce-management:analytics:<EventName>:v1`). Same
+        `type` as `AssociateShiftStartedIntegration` (ADR 0046), a different `dataschema` and
+        payload; that one is on the integration topic.
       contentType: application/cloudevents+json
       tags:
         - name: associate
@@ -620,9 +760,11 @@ components:
         associate, so downstream consumers should treat this as a terminal
         signal for the associate's labor picture on the shift.
 
-        **Not on the integration topic.** Published only to the internal
-        analytics topic `warehouse.workforce.analytics` (dataschema
-        `urn:warehouse:workforce-management:analytics:<EventName>:v1`).
+        **Analytics form.** This message is the analytics-topic form
+        (`warehouse.workforce.analytics`, dataschema
+        `urn:warehouse:workforce-management:analytics:<EventName>:v1`). Same
+        `type` as `AssociateShiftEndedIntegration` (ADR 0046), a different `dataschema` and
+        payload; that one is on the integration topic.
       contentType: application/cloudevents+json
       tags:
         - name: associate
@@ -930,6 +1072,80 @@ components:
               installed_stations: 4
               heads_source: request
               version: 1
+
+    QualificationGranted:
+      name: QualificationGranted
+      title: Qualification Granted (from workforce-scheduling, consumed)
+      summary: A qualification was granted to an associate, or its window was renewed.
+      description: |
+        CONSUMED, not produced (ADR 0047). Pinned by workforce-scheduling's
+        apis/asyncapi.yaml: type
+        `com.warehouse.wms.workforce-scheduling.associate.QualificationGranted`
+        (the producer's subdomain segment is `wms`),
+        `source=/warehouse/workforce-scheduling`, subject and Kafka key = the
+        associate id, dataschema
+        `urn:warehouse:workforce-scheduling:events:QualificationGranted:v1`.
+        The full window of one qualification and the `version` of the
+        associate's work profile after the command.
+      contentType: application/cloudevents+json
+      tags:
+        - name: workforce-scheduling
+          description: Consumed from workforce-scheduling.
+      payload:
+        $ref: "#/components/schemas/QualificationGrantedEvent"
+      examples:
+        - name: granted
+          payload:
+            specversion: "1.0"
+            id: 9f7c2a1e-4b3d-4c5a-8e6f-1a2b3c4d5e04
+            source: /warehouse/workforce-scheduling
+            type: com.warehouse.wms.workforce-scheduling.associate.QualificationGranted
+            subject: EMP-1042
+            datacontenttype: application/json
+            dataschema: urn:warehouse:workforce-scheduling:events:QualificationGranted:v1
+            time: "2026-12-01T13:00:00Z"
+            data:
+              associate_id: EMP-1042
+              qualification: forklift
+              valid_from: "2026-12-01"
+              valid_until: "2027-11-30"
+              version: 2
+              occurred_at: "2026-12-01T13:00:00Z"
+    QualificationRevoked:
+      name: QualificationRevoked
+      title: Qualification Revoked (from workforce-scheduling, consumed)
+      summary: A qualification was taken away from an associate.
+      description: |
+        CONSUMED, not produced (ADR 0047). Pinned by workforce-scheduling's
+        apis/asyncapi.yaml: type
+        `com.warehouse.wms.workforce-scheduling.associate.QualificationRevoked`,
+        `source=/warehouse/workforce-scheduling`, subject and Kafka key = the
+        associate id, dataschema
+        `urn:warehouse:workforce-scheduling:events:QualificationRevoked:v1`.
+        It carries no window; revoked or expired, the qualification is removed.
+        When it arrives before its grant it is kept as a tombstone.
+      contentType: application/cloudevents+json
+      tags:
+        - name: workforce-scheduling
+          description: Consumed from workforce-scheduling.
+      payload:
+        $ref: "#/components/schemas/QualificationRevokedEvent"
+      examples:
+        - name: revoked
+          payload:
+            specversion: "1.0"
+            id: 9f7c2a1e-4b3d-4c5a-8e6f-1a2b3c4d5e07
+            source: /warehouse/workforce-scheduling
+            type: com.warehouse.wms.workforce-scheduling.associate.QualificationRevoked
+            subject: EMP-1042
+            datacontenttype: application/json
+            dataschema: urn:warehouse:workforce-scheduling:events:QualificationRevoked:v1
+            time: "2026-12-01T16:00:00Z"
+            data:
+              associate_id: EMP-1042
+              qualification: Pick-Ünï
+              version: 5
+              occurred_at: "2026-12-01T16:00:00Z"
 
   schemas:
     CloudEventBase:
@@ -1368,6 +1584,78 @@ components:
                   type: string
                   description: Identifier of the associate whose shift ended.
 
+    AssociateShiftStartedIntegrationEvent:
+      title: AssociateShiftStarted CloudEvent (integration)
+      description: CloudEvent for the integration form of an associate's shift start.
+      allOf:
+        - $ref: "#/components/schemas/CloudEventBase"
+        - type: object
+          required:
+            - type
+            - dataschema
+            - data
+          properties:
+            type:
+              type: string
+              description: Fixed type for this event.
+              const: "com.warehouse.wes.workforce-management.associate.AssociateShiftStarted"
+            dataschema:
+              type: string
+              description: Fixed dataschema for this event.
+              const: "urn:warehouse:workforce-management:events:AssociateShiftStarted:v1"
+            data:
+              type: object
+              description: The associate now on shift, and the site when known.
+              required:
+                - associate_id
+              properties:
+                associate_id:
+                  type: string
+                  description: Identifier of the associate.
+                site_code:
+                  type: string
+                  description: |
+                    Canonical site the associate works at (ADR 0034). Omitted
+                    when the site is unknown; absence means unknown, not
+                    "all sites". Not `required`: roster entries created before
+                    the site was recorded lack it.
+
+    AssociateShiftEndedIntegrationEvent:
+      title: AssociateShiftEnded CloudEvent (integration)
+      description: CloudEvent for the integration form of an associate's shift end.
+      allOf:
+        - $ref: "#/components/schemas/CloudEventBase"
+        - type: object
+          required:
+            - type
+            - dataschema
+            - data
+          properties:
+            type:
+              type: string
+              description: Fixed type for this event.
+              const: "com.warehouse.wes.workforce-management.associate.AssociateShiftEnded"
+            dataschema:
+              type: string
+              description: Fixed dataschema for this event.
+              const: "urn:warehouse:workforce-management:events:AssociateShiftEnded:v1"
+            data:
+              type: object
+              description: The associate whose shift closed, and the site when known.
+              required:
+                - associate_id
+              properties:
+                associate_id:
+                  type: string
+                  description: Identifier of the associate.
+                site_code:
+                  type: string
+                  description: |
+                    Canonical site the associate works at (ADR 0034). Omitted
+                    when the site is unknown; absence means unknown, not
+                    "all sites". Not `required`: roster entries created before
+                    the site was recorded lack it.
+
     InitiatedBy:
       type: object
       description: |
@@ -1780,3 +2068,126 @@ components:
               type: integer
               minimum: 1
               description: +1 per accepted change of the key; the copy applies only a greater version.
+
+    QualificationGrantedEvent:
+      type: object
+      description: |
+        CloudEvents 1.0 envelope of workforce-scheduling's QualificationGranted, as consumed
+        here (not composed from CloudEventBase, whose `source` is this
+        service's own). Snake_case data, pinned by workforce-scheduling's
+        apis/asyncapi.yaml.
+      required: [specversion, id, source, type, subject, time, datacontenttype, dataschema, data]
+      properties:
+        specversion:
+          type: string
+          enum: ["1.0"]
+        id:
+          type: string
+          minLength: 1
+          description: CloudEvents id; the consumer's claim (dedupe) key.
+        source:
+          type: string
+          enum: ["/warehouse/workforce-scheduling"]
+        type:
+          type: string
+          const: "com.warehouse.wms.workforce-scheduling.associate.QualificationGranted"
+        subject:
+          type: string
+          minLength: 1
+          description: The associate id (also the Kafka key).
+        time:
+          type: string
+          format: date-time
+        datacontenttype:
+          type: string
+          enum: ["application/json"]
+        dataschema:
+          type: string
+          description: urn:warehouse:workforce-scheduling:events:QualificationGranted:v1
+        data:
+          type: object
+          required: [associate_id, qualification, valid_from, version, occurred_at]
+          properties:
+            associate_id:
+              type: string
+              minLength: 1
+              maxLength: 64
+              description: The opaque id of the associate; equal to the subject.
+            qualification:
+              type: string
+              minLength: 1
+              maxLength: 64
+              description: The qualification name, the certification string of this context. Compared byte for byte, case included; never trimmed or folded.
+            valid_from:
+              type: string
+              format: date
+              description: The first valid day, YYYY-MM-DD, inclusive.
+            valid_until:
+              type: string
+              format: date
+              description: The last valid day, YYYY-MM-DD, inclusive. Absent when the qualification does not expire.
+            version:
+              type: integer
+              minimum: 2
+              description: The version of the producer's work profile after the command; the copy applies it only when greater than the one held for that name.
+            occurred_at:
+              type: string
+              format: date-time
+              description: Not kept by this service.
+    QualificationRevokedEvent:
+      type: object
+      description: |
+        CloudEvents 1.0 envelope of workforce-scheduling's QualificationRevoked, as consumed
+        here (not composed from CloudEventBase, whose `source` is this
+        service's own). Snake_case data, pinned by workforce-scheduling's
+        apis/asyncapi.yaml.
+      required: [specversion, id, source, type, subject, time, datacontenttype, dataschema, data]
+      properties:
+        specversion:
+          type: string
+          enum: ["1.0"]
+        id:
+          type: string
+          minLength: 1
+          description: CloudEvents id; the consumer's claim (dedupe) key.
+        source:
+          type: string
+          enum: ["/warehouse/workforce-scheduling"]
+        type:
+          type: string
+          const: "com.warehouse.wms.workforce-scheduling.associate.QualificationRevoked"
+        subject:
+          type: string
+          minLength: 1
+          description: The associate id (also the Kafka key).
+        time:
+          type: string
+          format: date-time
+        datacontenttype:
+          type: string
+          enum: ["application/json"]
+        dataschema:
+          type: string
+          description: urn:warehouse:workforce-scheduling:events:QualificationRevoked:v1
+        data:
+          type: object
+          required: [associate_id, qualification, version, occurred_at]
+          properties:
+            associate_id:
+              type: string
+              minLength: 1
+              maxLength: 64
+              description: The opaque id of the associate; equal to the subject.
+            qualification:
+              type: string
+              minLength: 1
+              maxLength: 64
+              description: The qualification name, the certification string of this context. Compared byte for byte, case included; never trimmed or folded.
+            version:
+              type: integer
+              minimum: 2
+              description: The version of the producer's work profile after the command; the copy applies it only when greater than the one held for that name.
+            occurred_at:
+              type: string
+              format: date-time
+              description: Not kept by this service.

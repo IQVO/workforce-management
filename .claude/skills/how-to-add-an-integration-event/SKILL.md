@@ -18,8 +18,9 @@ shared-broker reality has already caused a real incident once
 Not every domain event this service raises belongs on the wire. This
 service publishes to TWO topics, not one — check
 `internal/adapters/outbound/kafka/publisher.go`'s doc comment
-(`warehouse.workforce.events`, integration — forwards only
-`ShiftPlanCommitted` today) versus
+(`warehouse.workforce.events`, integration — forwards
+`ShiftPlanCommitted` and the two attendance events,
+`AssociateShiftStarted` and `AssociateShiftEnded`, ADR 0046) versus
 `internal/adapters/outbound/kafka/analytics_publisher.go`
 (`warehouse.workforce.analytics`, ADR-0010's separate analytics data
 product). Before adding a new event to either publisher, confirm a

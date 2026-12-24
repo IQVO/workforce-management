@@ -42,7 +42,11 @@ and `/Users/claudioed/warehouse-systems-ddd.md`. Honor that ubiquitous language.
 6. **The four invariants** each need a dedicated failing-path test at domain
    + use-case + HTTP layers: `plannedHeads > installedStations` rejected on
    `ShiftPlan` commit; double-booking (second ACTIVE assignment for the same
-   associate) rejected; assignment without required certification rejected;
+   associate) rejected; assignment without required certification rejected
+   (the gate accepts the legacy certification list OR the local copy of
+   workforce-scheduling's qualifications, byte-exact names; ADR-0047; the copy
+   is fed by the optional consumer `QUALIFICATION_CONSUMER_GROUP`, and the
+   certify route and the `certifications` field are deprecated);
    assignment while on an active break rejected.
 
 ## Key commands

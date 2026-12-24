@@ -57,6 +57,13 @@ grep -q '^  KAFKA_BROKERS: "kafka.example.invalid:9092"' <<<"$configmap" || fail
 grep -q '^  LABOUR_PLAN_CONSUMER_GROUP: "workforce-management-labour-plans"' <<<"$configmap" || fail "the ConfigMap must carry LABOUR_PLAN_CONSUMER_GROUP"
 regrouped="$(render --set labourPlan.consumerGroup=g-labour --show-only templates/deployment.yaml)"
 [[ "$(env_value "$regrouped" LABOUR_PLAN_CONSUMER_GROUP)" == "g-labour" ]] || fail "labourPlan.consumerGroup does not reach LABOUR_PLAN_CONSUMER_GROUP"
+# ADR 0047: the api's qualification consumer is OFF by default (an empty group is
+# valid and the render does not fail) and starts when qualification.consumerGroup
+# is set.
+[[ "$(grep -A1 'name: QUALIFICATION_CONSUMER_GROUP$' <<<"$api_deployment" | grep -c 'value: ""')" == "1" ]] || fail "QUALIFICATION_CONSUMER_GROUP must render empty (consumer off) by default"
+grep -q '^  QUALIFICATION_CONSUMER_GROUP: ""' <<<"$configmap" || fail "the ConfigMap must carry an empty QUALIFICATION_CONSUMER_GROUP by default"
+qualified="$(render --set qualification.consumerGroup=g-qual --show-only templates/deployment.yaml)"
+[[ "$(env_value "$qualified" QUALIFICATION_CONSUMER_GROUP)" == "g-qual" ]] || fail "qualification.consumerGroup does not reach QUALIFICATION_CONSUMER_GROUP"
 grep -A4 'name: DATABASE_URL$' <<<"$api_deployment" | grep -q 'secretKeyRef:' || fail "DATABASE_URL must come from a Secret (secretKeyRef)"
 if grep -qE '^  (MIGRATIONS_)?DATABASE_URL:' <<<"$configmap"; then fail "a DSN must never land in the ConfigMap"; fi
 # warehouse-infra still passes the pre-ADR-0038 switch kafka.enabled=true: it must keep rendering.
@@ -168,6 +175,7 @@ done
 # must never join its group.
 for dep in "$mcp_dep" "$a2a_dep"; do
   if grep -q 'LABOUR_PLAN_CONSUMER_GROUP' <<<"$dep"; then fail "only the api Deployment may carry LABOUR_PLAN_CONSUMER_GROUP"; fi
+  if grep -q 'QUALIFICATION_CONSUMER_GROUP' <<<"$dep"; then fail "only the api Deployment may carry QUALIFICATION_CONSUMER_GROUP"; fi
 done
 # Every variable cmd/a2a's boot config names as REQUIRED is rendered, derived
 # from the Go source so a new mandatory variable fails until the chart has it.

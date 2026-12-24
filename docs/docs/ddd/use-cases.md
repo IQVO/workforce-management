@@ -68,7 +68,7 @@ and [Troubleshooting](../operations/troubleshooting.md#requests).
 
 - **Inputs:** associate id. Uses `MAX_HOURS_PER_SHIFT`.
 - **Behaviour:** if the associate has an active assignment, it is ended first and its hours are logged against the shift. Then the shift is closed. Ending an already-ended shift is a no-op that raises nothing.
-- **Invariants:** the associate exists. Logging the closed assignment's hours must not exceed `MAX_HOURS_PER_SHIFT` (`ErrMaxHoursExceeded`).
+- **Invariants:** the associate exists. Logging the closed assignment's hours must not exceed `MAX_HOURS_PER_SHIFT` (`ErrMaxHoursExceeded`) and must not be negative (`ErrInvalidHours`, a clock that went backwards since the assignment started).
 - **Raises:** `AssociateShiftEnded`. Closing the assignment raises no assignment event.
 
 ## Labor assignment
@@ -81,7 +81,7 @@ and [Troubleshooting](../operations/troubleshooting.md#requests).
   2. `CanBeAssigned`: the shift has not ended (`ErrShiftEnded`) and the associate is not on break (`ErrOnBreak`).
   3. **Certification gate** ([ADR 0003](../adr/0003-certification-gated-single-active-assignment.md), [ADR 0009](../adr/0009-hazmat-certification-via-existing-path-gating.md)): the associate must hold the certification named after the path's catalogue family (`MatchPrefix`, so `PICK`, `pick` and `pick-zone-a` all require `pick`). Without a catalogue, the raw path id is the certification name (`ErrCertificationRequired`).
   4. **Single active assignment:** an existing active assignment is closed and moved into history. The associate is never double-booked, and a second call is never rejected for it.
-  5. The closed interval's hours must fit under `MAX_HOURS_PER_SHIFT` (`ErrMaxHoursExceeded`).
+  5. The closed interval's hours must be non-negative (`ErrInvalidHours`: the clock went backwards since the assignment started) and fit under `MAX_HOURS_PER_SHIFT` (`ErrMaxHoursExceeded`).
 - **Persists:** the `LaborAssignment`, plus the `AssociateShift` when hours were logged. Both are saved in one unit of work.
 - **Raises:** `LaborAssigned`, or `LaborReassigned` (from path → to path) whenever an active assignment was closed to open the new one. That includes assigning the path the associate is already on: the interval is closed and reopened and the event carries `fromPathId == toPathId` (`LaborAssignment.AssignBy` has no same-path check).
 - **Metrics:** every attempt adds one to `workforce.labor_assignments` with `outcome` and, on rejection, `reason` ([Observability](../operations/observability.md)).

@@ -79,7 +79,9 @@ published-language file (`warehouse-infra/config/process-paths/*.yaml`).
 
 ## Kafka integration events + transactional outbox (ADR-0004, ADR-0016)
 
-This service publishes `ShiftPlanCommitted` to the shared warehouse-systems
+This service publishes `ShiftPlanCommitted` (and, ADR 0046, the attendance
+events `AssociateShiftStarted` / `AssociateShiftEnded`, one message each keyed
+by the associate id with an optional `site_code`) to the shared warehouse-systems
 Kafka broker; `wes-work-planning` projects it into its own
 `LaborPlanObserved` read model, keyed by `path_id`, and `warehouse-planning`'s
 labor-capacity consumer (group `warehouse-planning-labor-capacity`) registers
@@ -94,6 +96,23 @@ of `labour_requirements` in one unit of work, poison messages dead-lettered to
 `<topic>.dlq`. Only cmd/workforce runs it; cmd/mcp and cmd/a2a read the copy.
 Its contract is the pinned copy of warehouse-planning's AsyncAPI
 (`internal/adapters/inbound/kafka/testdata/warehouse-planning.asyncapi.yaml`).
+
+A fourth inbound topic, workforce-scheduling's `warehouse.workforce-scheduling.events`,
+feeds the durable qualification consumer (`inbound/kafka.QualificationConsumer`,
+ADR 0047): stable group `QUALIFICATION_CONSUMER_GROUP` (OPTIONAL, unset = the
+consumer is off; chart `qualification.consumerGroup`, empty by default), only
+`QualificationGranted` and `QualificationRevoked` acted on, claim on the
+CloudEvents id (`qualification_consumed_events`) + version-guarded upsert of
+`associate_qualifications` (highest version per associate AND name; a revoke
+that arrives first is a tombstone) in one unit of work, poison dead-lettered to
+`<topic>.dlq`. Poison is a message that breaks the contract (names and ids are
+1-64 bytes of text without control characters, v1 dataschema of its own type,
+subject = associate id) or a write the store refuses for the data (SQLSTATE
+class 22/23); a database blip is retried with a capped backoff and never
+dead-lettered. Names are compared byte for byte, never folded. Only cmd/workforce
+runs it; cmd/mcp and cmd/a2a read the copy through the AssignLabor gate. Its
+contract is the pinned copy of workforce-scheduling's AsyncAPI
+(`internal/adapters/inbound/kafka/testdata/workforce-scheduling.asyncapi.yaml`).
 
 - **Topic**: `warehouse.workforce.events`. **Broker**: `KAFKA_BROKERS`
   (REQUIRED, no default: the service does not boot without it, ADR-0038; the
@@ -157,8 +176,9 @@ WARN-and-skip (catalogue / labor-performance caches) any message that fails Clou
 
 The **full CloudEvents domain-event catalog** (all ten events, reverse-DNS
 `type` naming `com.warehouse.wes.workforce-management.<entity>.<EventName>`)
-lives in `apis/asyncapi.yaml`. Only `ShiftPlanCommitted` is on the integration
-topic; all ten are on the analytics topic. Keep `apis/asyncapi.yaml` and
+lives in `apis/asyncapi.yaml`. Only `ShiftPlanCommitted` and the two attendance
+events `AssociateShiftStarted` / `AssociateShiftEnded` (ADR 0046) are on the
+integration topic; all ten are on the analytics topic. Keep `apis/asyncapi.yaml` and
 `docs/docs/ecosystem/integration.md` (the narrative counterpart) in sync when
 the publication set changes.
 

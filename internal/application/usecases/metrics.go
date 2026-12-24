@@ -19,6 +19,7 @@ const (
 	ReasonOnBreak           = "on_break"
 	ReasonShiftEnded        = "shift_ended"
 	ReasonMaxHoursExceeded  = "max_hours_exceeded"
+	ReasonInvalidHours      = "invalid_hours"
 	ReasonAssociateNotFound = "associate_not_found"
 	ReasonInternalError     = "internal_error"
 )
@@ -58,6 +59,8 @@ func RejectionReason(err error) string {
 		return ReasonShiftEnded
 	case errors.Is(err, associate.ErrMaxHoursExceeded):
 		return ReasonMaxHoursExceeded
+	case errors.Is(err, associate.ErrInvalidHours):
+		return ReasonInvalidHours
 	case errors.Is(err, ports.ErrNotFound):
 		return ReasonAssociateNotFound
 	default:

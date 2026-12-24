@@ -31,12 +31,15 @@ func (nopUnitOfWork) Execute(ctx context.Context, fn func(context.Context) error
 func TestBuildDeps_SharesPublisherUnitOfWorkAndCatalogue(t *testing.T) {
 	pub := events.NewLogPublisher(quietLogger())
 	uow := nopUnitOfWork{}
+	qualifications := memory.NewQualificationRepo()
 	catalogue := pathcatalog.New([]pathcatalog.PathDefinition{{Id: "PACK", MatchPrefix: "pack"}})
 	r := repos{
 		associates:  memory.NewAssociateRepo(),
 		shiftPlans:  memory.NewShiftPlanRepo(),
 		assignments: memory.NewAssignmentRepo(),
 		uow:         uow,
+
+		qualifications: qualifications,
 	}
 
 	deps := buildDeps(r, pub, catalogue, 8, quietLogger())
@@ -52,6 +55,12 @@ func TestBuildDeps_SharesPublisherUnitOfWorkAndCatalogue(t *testing.T) {
 	}
 	if deps.AssignLabor.MaxHoursPerShift != 8 {
 		t.Errorf("MaxHoursPerShift = %v, want 8", deps.AssignLabor.MaxHoursPerShift)
+	}
+	if deps.AssignLabor.Qualifications != qualifications {
+		t.Error("AssignLabor must read the local copy of the qualification events (ADR 0047), or this binary's gate ignores them")
+	}
+	if deps.AssignLabor.QualificationObserver == nil {
+		t.Error("AssignLabor must carry the qualification observer, so the gate's source and a case mismatch are counted here too")
 	}
 	if deps.Catalogue != catalogue {
 		t.Error("Deps.Catalogue must be the composed catalogue (ADR-0013 validation on MCP path ids)")

@@ -101,6 +101,7 @@ change.
 | `associate-on-break` | 409 | RETRYABLE | the break this refusal reads ends later |
 | `associate-shift-ended` | 409 | RETRYABLE | a new shift-start (POST shift-starts) makes the same request pass |
 | `max-hours-exceeded` | 409 | RETRYABLE | hours accrue with the clock and reset on the next shift-start |
+| `invalid-hours` | 409 | RETRYABLE | the interval is negative only while the server clock is behind the assignment's start; the same request passes once the clock has caught up |
 | `certification-required` | 409 | RETRYABLE | `POST /associates/{id}/certifications` adds the missing certification |
 | `planned-heads-exceed-installed` | 409 | FINAL | both operands are in the request (plannedHeads vs the request's own installedStations; shift_plan.go CommitShiftPlan) — the same bytes always get the same answer |
 | `exceeds-installed-capacity` | 409 | RETRYABLE | the live ceiling is fetched from fulfillment-execution at commit time (ADR 0014); stations are installed and removed |

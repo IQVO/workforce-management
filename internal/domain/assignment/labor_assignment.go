@@ -128,13 +128,16 @@ func (l *LaborAssignment) AssignBy(pathId shared.PathId, hasCertification bool, 
 }
 
 // EndActive closes the current active assignment, if any, moving it to
-// history. It returns the closed interval and whether one was active.
+// history. It returns the closed interval (End set to at, exactly as it is
+// recorded in History) and whether one was active.
 func (l *LaborAssignment) EndActive(at time.Time) (Interval, bool) {
 	if l.active == nil {
 		return Interval{}, false
 	}
-	closed := *l.active
 	l.closeActive(at)
+	closed := l.history[len(l.history)-1]
+	end := *closed.End
+	closed.End = &end
 	return closed, true
 }
 

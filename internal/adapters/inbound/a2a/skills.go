@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"strings"
 
@@ -161,7 +162,7 @@ func decodeStrict(raw []byte, dst any) error {
 	if err := dec.Decode(dst); err != nil {
 		return err
 	}
-	if dec.More() {
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
 		return errors.New("unexpected data after the JSON document")
 	}
 	return nil
@@ -278,6 +279,7 @@ func problemFromUseCase(err error) *problem {
 		errors.Is(err, associate.ErrOnBreak),
 		errors.Is(err, associate.ErrShiftEnded),
 		errors.Is(err, associate.ErrMaxHoursExceeded),
+		errors.Is(err, associate.ErrInvalidHours),
 		errors.Is(err, assignment.ErrCertificationRequired),
 		errors.Is(err, shiftplan.ErrPlannedHeadsExceedInstalled),
 		errors.Is(err, shiftplan.ErrExceedsInstalledCapacity),

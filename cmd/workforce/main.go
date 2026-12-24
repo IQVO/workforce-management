@@ -13,6 +13,7 @@
 //	DATABASE_URL                REQUIRED. Postgres DSN
 //	KAFKA_BROKERS               REQUIRED. Comma-separated brokers
 //	LABOUR_PLAN_CONSUMER_GROUP  REQUIRED. Stable group of the labour-plan consumer (ADR 0043)
+//	QUALIFICATION_CONSUMER_GROUP  optional. Stable group of the qualification consumer (ADR 0047); unset = consumer off
 //	MIGRATIONS_DATABASE_URL     direct DSN for the boot migrations (default DATABASE_URL)
 //	EVENT_PUBLISHER             kafka (default). log is REJECTED at boot
 //	PATH_CATALOGUE_SOURCE       kafka (default). file is REJECTED at boot
@@ -156,6 +157,8 @@ func run(ctx context.Context) error {
 	logTopics(logger, cfg)
 	labourPlan, cancelLabourPlan := startLabourPlanConsumer(cfg, pool, repos.labourRequirements, repos.uow, logger)
 	defer cancelLabourPlan()
+	qualificationObserver, qualification, cancelQualification := wireQualifications(cfg, pool, repos, logger)
+	defer cancelQualification()
 	// readiness gates GET /readyz (ADR-0022 §graceful shutdown, ported
 	// from order-management's ADR-0025, grown by ADR-0038): the drain gate
 	// AND a Postgres ping AND a Kafka metadata check. Flipped not-ready as
@@ -166,6 +169,8 @@ func run(ctx context.Context) error {
 		associates:         repos.associates,
 		shiftPlans:         repos.shiftPlans,
 		labourRequirements: repos.labourRequirements,
+		qualifications:     repos.qualifications,
+		qualObserver:       qualificationObserver,
 		assignments:        repos.assignments,
 		publisher:          repos.publisher,
 		sysClock:           sysClock,
@@ -180,11 +185,7 @@ func run(ctx context.Context) error {
 		logger:             logger,
 	})
 
-	server := &http.Server{
-		Addr:              settings.httpAddr,
-		Handler:           inbound.NewRouter(handler, logger, serviceName),
-		ReadHeaderTimeout: 5 * time.Second,
-	}
+	server := newHTTPServer(settings.httpAddr, inbound.NewRouter(handler, logger, serviceName))
 
 	// The housekeeping sweeper (ADR-0028) bounds idempotency_keys and the
 	// published tail of outbox_events. It is stopped in the shutdown
@@ -195,9 +196,15 @@ func run(ctx context.Context) error {
 
 	// Stopping the Kafka consumers is step 4 of the ADR-0022 §8 shutdown
 	// sequence, after the HTTP drain.
-	stopConsumers := consumerStopper(cancelCatalogueConsumer, kafkaCatalogue, cancelRateConsumer, kafkaMeasuredRate, cancelLabourPlan, labourPlan)
+	stopConsumers := consumerStopper(cancelCatalogueConsumer, kafkaCatalogue, cancelRateConsumer, kafkaMeasuredRate, cancelLabourPlan, labourPlan, cancelQualification, qualification)
 
 	return serveWorkforce(ctx, logger, settings.httpAddr, server, readiness, repos.relay, stopConsumers, stopSweeper)
+}
+
+// newHTTPServer is the API's listener configuration: the router behind a header
+// read timeout, so a slow client cannot hold a connection open forever.
+func newHTTPServer(addr string, handler http.Handler) *http.Server {
+	return &http.Server{Addr: addr, Handler: handler, ReadHeaderTimeout: 5 * time.Second}
 }
 
 // buildReadiness makes /readyz real: the drain gate AND a Postgres ping AND a
@@ -219,6 +226,9 @@ func logTopics(logger *slog.Logger, cfg bootConfig) {
 	if cfg.laborMode == laborModeKafkaCache {
 		consumes = append(consumes, laborperformancecache.Topic)
 	}
+	if cfg.qualificationGroup != "" {
+		consumes = append(consumes, inboundkafka.QualificationTopic)
+	}
 	logger.Info("kafka topics",
 		"brokers", cfg.brokers,
 		"produces", []string{outboundkafka.Topic, outboundkafka.AnalyticsTopic},
@@ -229,9 +239,10 @@ func logTopics(logger *slog.Logger, cfg bootConfig) {
 // consumerStopper returns the step-4 shutdown action of ADR-0022 §8: cancel
 // each Kafka consumer's Run context, then release its reader. The cache
 // consumers are nil when their mode is not kafka; the labour-plan consumer is
-// always on.
+// always on and the qualification consumer is nil when it is not configured.
 func consumerStopper(cancelCatalogue context.CancelFunc, catalogue *kafkacatalog.Consumer, cancelRate context.CancelFunc, rate *laborperformancecache.Consumer,
-	cancelLabourPlan context.CancelFunc, labourPlan *inboundkafka.LabourPlanConsumer) func() {
+	cancelLabourPlan context.CancelFunc, labourPlan *inboundkafka.LabourPlanConsumer,
+	cancelQualification context.CancelFunc, qualification *inboundkafka.QualificationConsumer) func() {
 	return func() {
 		cancelCatalogue()
 		if catalogue != nil {
@@ -245,6 +256,10 @@ func consumerStopper(cancelCatalogue context.CancelFunc, catalogue *kafkacatalog
 		if labourPlan != nil {
 			_ = labourPlan.Close()
 		}
+		cancelQualification()
+		if qualification != nil {
+			_ = qualification.Close()
+		}
 	}
 }
 
@@ -253,6 +268,8 @@ type oltpHandlerDeps struct {
 	associates         *postgres.AssociateRepo
 	shiftPlans         *postgres.ShiftPlanRepo
 	labourRequirements ports.LabourRequirements
+	qualifications     ports.QualificationCopy
+	qualObserver       ports.QualificationObserver
 	assignments        *postgres.AssignmentRepo
 	publisher          ports.EventPublisher
 	sysClock           clock.System
@@ -276,7 +293,7 @@ func newOLTPHandler(d oltpHandlerDeps) *inbound.Handler {
 		CertifyAssociate:    &usecases.CertifyAssociate{Associates: d.associates, Events: d.publisher, Clock: d.sysClock, UnitOfWork: d.uow},
 		ProposePathPlan:     &usecases.ProposePathPlan{Events: d.publisher, Clock: d.sysClock, MeasuredRate: d.measuredRate, IdleShare: d.idleShare, IdleShareTrimThreshold: idleShareTrimThreshold, UnitOfWork: d.uow, Requirements: d.labourRequirements},
 		CommitShiftPlan:     &usecases.CommitShiftPlan{ShiftPlans: d.shiftPlans, Events: d.publisher, Clock: d.sysClock, InstalledCapacity: installedCapacity, Catalogue: d.catalogue, MaxHoursPerShift: d.maxHoursPerShift, UnitOfWork: d.uow, Requirements: d.labourRequirements},
-		AssignLabor:         &usecases.AssignLabor{Associates: d.associates, Assignments: d.assignments, Events: d.publisher, Clock: d.sysClock, MaxHoursPerShift: d.maxHoursPerShift, Catalogue: d.catalogue, Metrics: newLaborMetrics(d.logger), UnitOfWork: d.uow},
+		AssignLabor:         &usecases.AssignLabor{Associates: d.associates, Assignments: d.assignments, Events: d.publisher, Clock: d.sysClock, MaxHoursPerShift: d.maxHoursPerShift, Catalogue: d.catalogue, Qualifications: d.qualifications, QualificationObserver: d.qualObserver, Metrics: newLaborMetrics(d.logger), UnitOfWork: d.uow},
 		StartBreak:          &usecases.StartBreak{Associates: d.associates, Events: d.publisher, Clock: d.sysClock, UnitOfWork: d.uow},
 		EndBreak:            &usecases.EndBreak{Associates: d.associates, Events: d.publisher, Clock: d.sysClock, UnitOfWork: d.uow},
 		GetStaffingGap:      &usecases.GetStaffingGap{ShiftPlans: d.shiftPlans, Assignments: d.assignments, Events: d.publisher, Clock: d.sysClock, IdleShare: d.idleShare, UnitOfWork: d.uow, Requirements: d.labourRequirements},

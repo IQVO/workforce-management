@@ -66,6 +66,10 @@ type AssociateShiftStarted struct {
 	baseEvent
 	AssociateId    AssociateId
 	Certifications []Certification
+	// SiteCode is the canonical site the associate works at for this shift
+	// (ADR 0034). The empty SiteCode means the site is unknown (a legacy
+	// row, or none supplied); the integration payload then omits it.
+	SiteCode SiteCode
 }
 
 // EventName implements DomainEvent.
@@ -73,7 +77,14 @@ func (AssociateShiftStarted) EventName() string { return "AssociateShiftStarted"
 
 // NewAssociateShiftStarted constructs an AssociateShiftStarted event.
 func NewAssociateShiftStarted(at time.Time, associateId AssociateId, certifications []Certification) AssociateShiftStarted {
-	return AssociateShiftStarted{baseEvent{at}, associateId, certifications}
+	return AssociateShiftStarted{baseEvent{at}, associateId, certifications, ""}
+}
+
+// AtSite returns the event stamped with the site the associate works at. An
+// empty siteCode leaves the site unknown, exactly like NewAssociateShiftStarted.
+func (e AssociateShiftStarted) AtSite(siteCode SiteCode) AssociateShiftStarted {
+	e.SiteCode = siteCode
+	return e
 }
 
 // AssociateCertified is raised when a certification is added to an associate.
@@ -204,6 +215,9 @@ func NewPathUnderstaffedAtSite(at time.Time, pathId PathId, plannedHeads, active
 type AssociateShiftEnded struct {
 	baseEvent
 	AssociateId AssociateId
+	// SiteCode is the canonical site the associate worked at (ADR 0034);
+	// empty when unknown, in which case the integration payload omits it.
+	SiteCode SiteCode
 }
 
 // EventName implements DomainEvent.
@@ -211,5 +225,12 @@ func (AssociateShiftEnded) EventName() string { return "AssociateShiftEnded" }
 
 // NewAssociateShiftEnded constructs an AssociateShiftEnded event.
 func NewAssociateShiftEnded(at time.Time, associateId AssociateId) AssociateShiftEnded {
-	return AssociateShiftEnded{baseEvent{at}, associateId}
+	return AssociateShiftEnded{baseEvent{at}, associateId, ""}
+}
+
+// AtSite returns the event stamped with the site the associate worked at. An
+// empty siteCode leaves the site unknown, exactly like NewAssociateShiftEnded.
+func (e AssociateShiftEnded) AtSite(siteCode SiteCode) AssociateShiftEnded {
+	e.SiteCode = siteCode
+	return e
 }

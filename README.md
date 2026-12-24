@@ -171,6 +171,7 @@ Env vars:
 | `DATABASE_URL` | **yes** | — | Postgres connection string; boot error `DATABASE_URL is required: this context runs on real Postgres` without it |
 | `KAFKA_BROKERS` | **yes** | — | comma-separated broker list; boot error `KAFKA_BROKERS is required: this context runs on real Kafka` without it. Used by the outbox relay, the catalogue and labor-performance consumers and `/readyz` |
 | `LABOUR_PLAN_CONSUMER_GROUP` | **yes** | — | stable consumer group of the labour-plan copy on `warehouse.warehouse-planning.events` (`LabourPlanCommitted` only; poison to `warehouse.warehouse-planning.events.dlq`; [ADR 0043](docs/docs/adr/0043-propose-heads-from-the-published-labour-plan.md)); chart `labourPlan.consumerGroup`, default `workforce-management-labour-plans`; boot error without it |
+| `QUALIFICATION_CONSUMER_GROUP` | no | — (consumer off) | stable consumer group of the qualification copy on `warehouse.workforce-scheduling.events` (`QualificationGranted` and `QualificationRevoked` only; poison to `warehouse.workforce-scheduling.events.dlq`; [ADR 0047](docs/docs/adr/0047-associate-qualifications-as-a-local-copy.md)); unset = no consumer and the legacy certification list decides the AssignLabor gate alone; chart `qualification.consumerGroup`, empty by default |
 | `HTTP_ADDR` | no | `:8080` | listen address |
 | `MIGRATIONS_PATH` | no | `migrations` | path to golang-migrate SQL files |
 | `MIGRATIONS_DATABASE_URL` | no | `DATABASE_URL` | direct (non-PgBouncer) connection string used ONLY by the boot-time golang-migrate step ([ADR-0025](docs/docs/adr/0025-migrations-direct-postgres-connection.md)); the request pool always uses `DATABASE_URL` |
@@ -208,7 +209,7 @@ integration topic and publisher are left untouched.
 
 ```bash
 # 1. the fleet's shared broker reachable at localhost:9092 (the warehouse-infra
-#    kind cluster exposes it there; so does `docker compose up -d --wait`) and
+#    k3s cluster exposes it there; so does `docker compose up -d --wait`) and
 #    an analytical Postgres database reachable via ANALYTICS_DATABASE_URL.
 
 # 2. OLTP service, fanning events onto the analytics topic:
@@ -321,7 +322,8 @@ All bodies are JSON. `{id}` and `{pathId}` are path parameters.
 curl -X POST localhost:8080/associates/assoc-1/shift-starts \
   -d '{"certifications":["pack"],"siteCode":"WH1"}'
 
-# Add a certification
+# Add a certification. DEPRECATED (ADR 0047): workforce-scheduling owns the
+# qualification registry; the route keeps working and answers `Deprecation: true`.
 curl -X POST localhost:8080/associates/assoc-1/certifications \
   -d '{"certification":"hazmat"}'
 
@@ -455,9 +457,12 @@ and, only as the REST rollback, labor-performance's `GET /task-types/{taskType}/
 [docs/docs/ecosystem/integration.md](docs/docs/ecosystem/integration.md) for
 the full edge list.
 
-- **Topic**: `warehouse.workforce.events`
+- **Topic**: `warehouse.workforce.events`: `ShiftPlanCommitted` (one message per
+  `PathPlan` line) and the attendance events `AssociateShiftStarted` /
+  `AssociateShiftEnded` (one message each, key = associate id, `data` =
+  `associate_id` and an optional `site_code`; [ADR 0046](docs/docs/adr/0046-attendance-events-on-the-integration-topic.md))
 - **Broker**: `KAFKA_BROKERS` (mandatory, no default) — the fleet's one
-  shared broker (in the `warehouse-infra` kind cluster, exposed on the host
+  shared broker (in the `warehouse-infra` k3s cluster, exposed on the host
   at `localhost:9092`); this repo's own `docker-compose.yml` also runs a
   single-node broker for local runs.
 - **Selection**: none. The only publisher is Kafka through the outbox
@@ -506,7 +511,7 @@ the full edge list.
 Smoke test against the shared broker:
 
 ```bash
-# shared broker reachable at localhost:9092 (warehouse-infra kind cluster)
+# shared broker reachable at localhost:9092 (warehouse-infra k3s cluster)
 export DATABASE_URL="postgres://workforce:workforce@localhost:5432/workforce?sslmode=disable"
 export KAFKA_BROKERS=localhost:9092
 export LABOUR_PLAN_CONSUMER_GROUP=workforce-management-labour-plans
@@ -532,7 +537,7 @@ Collector; logs are structured JSON on stdout, correlated to traces by
 — the Collector does Prometheus exposition, so the pod only pushes.
 
 A Collector is expected at `OTEL_EXPORTER_OTLP_ENDPOINT` (default
-`localhost:4317`). In the `warehouse-infra` kind cluster the Helm chart points
+`localhost:4317`). In the `warehouse-infra` k3s cluster the Helm chart points
 this at the in-cluster Collector Service
 (`otel-collector.observability.svc.cluster.local:4317`, see `otel.endpoint` in
 `charts/workforce-management/values.yaml`).
@@ -551,7 +556,7 @@ That is enforced by a test
 | Traces | a client child span per Postgres round-trip via `otelpgx`, carrying the **parameterized** SQL (`$1`, `$2`, … — literal values are never recorded) |
 | Traces | with `EVENT_PUBLISHER=kafka`, the W3C trace context is captured into each outbox row's headers when the event is raised; the relay's `kafka.publish outbox` producer span forwards those headers untouched, so a consumer's span parents onto the originating request's trace |
 | Metrics | `http.server.request.duration` (histogram, seconds, OTel HTTP semconv) |
-| Metrics | `workforce.labor_assignments` (counter) — every `AssignLabor` attempt, attributed `workforce.assignment.outcome=accepted\|rejected`, `workforce.path.id`, and on rejection `workforce.assignment.reason` (`uncertified`, `on_break`, `shift_ended`, `max_hours_exceeded`, `associate_not_found`, `internal_error`) |
+| Metrics | `workforce.labor_assignments` (counter) — every `AssignLabor` attempt, attributed `workforce.assignment.outcome=accepted\|rejected`, `workforce.path.id`, and on rejection `workforce.assignment.reason` (`uncertified`, `on_break`, `shift_ended`, `max_hours_exceeded`, `invalid_hours`, `associate_not_found`, `internal_error`) |
 | Metrics | Go runtime metrics (goroutines, GC, memory) via `contrib/instrumentation/runtime` |
 | Logs | JSON to stdout via `log/slog`, level from `LOG_LEVEL`; request-scoped lines carry `trace_id`, `span_id`, `route` and `request_id` |
 
@@ -591,7 +596,7 @@ locally, before you commit. `make help` lists them all.
 make check        # fast pre-commit loop: fmt-check, vet, build, lint, test (-race)
 make check-all    # before pushing: check + coverage gate (90%), arch-test, bdd
 make vuln         # govulncheck ./... — known CVEs in deps and the Go stdlib
-make mutation     # fast gremlins subset (blocks in CI); mutation-full = exhaustive
+make mutation     # gremlins once per ./internal/domain/*/ package (blocks in CI as mutation-fast); mutation-full = exhaustive
 make integration  # repo/outbox tests; outbox tests boot their own Postgres via testcontainers (Docker needed)
 ```
 
@@ -717,7 +722,7 @@ this service's own REST API and is never part of `make check`.
 cd web && npm install && npm run dev     # http://localhost:5185
 ```
 
-**Deployed to the kind cluster**, it is built into a static bundle and served
+**Deployed to the k3s cluster**, it is built into a static bundle and served
 by its own `nginx-unprivileged` pod:
 
 ```bash
@@ -757,7 +762,7 @@ must never select the frontend, analytics or MCP pods.
 
 ## Architecture Decision Records
 
-The ADR index lives at [docs/docs/adr/index.md](docs/docs/adr/index.md) — 41 decisions, from the
+The ADR index lives at [docs/docs/adr/index.md](docs/docs/adr/index.md) — 46 decisions, from the
 hexagonal layout to the CloudEvents-only envelope and the transactional
 outbox.
 

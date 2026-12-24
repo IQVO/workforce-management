@@ -16,17 +16,18 @@ two REST edges are selected by an env var. The table below lists every edge in
 
 | Direction | Counterpart | Mechanism | Selected by | Default |
 | --- | --- | --- | --- | --- |
-| Out | `wes-work-planning`, `warehouse-planning` | Kafka `warehouse.workforce.events` (`ShiftPlanCommitted`), through the transactional outbox | always (`KAFKA_BROKERS` required) | n/a: there is no log-only publisher |
+| Out | `wes-work-planning`, `warehouse-planning` | Kafka `warehouse.workforce.events` (`ShiftPlanCommitted`; plus `AssociateShiftStarted` and `AssociateShiftEnded`, [ADR 0046](../adr/0046-attendance-events-on-the-integration-topic.md)), through the transactional outbox | always (`KAFKA_BROKERS` required) | n/a: there is no log-only publisher |
 | Out | own analytics projector | Kafka `warehouse.workforce.analytics` (every domain event), through the outbox | always | n/a |
 | In (sync) | `fulfillment-execution` | `GET /capacity/{capability}` on every `CommitShiftPlan` ([ADR 0014](../adr/0014-installed-capacity-ceiling.md)) | `INSTALLED_CAPACITY_MODE=http` + `FULFILLMENT_EXECUTION_BASE_URL` | binary: `permissive` = **every commit fails with 503** (REST sync edge, out of scope of ADR 0038); Helm chart: `http` against `http://fulfillment-execution.<release namespace>.svc.cluster.local:80` (gap fix D24) |
 | In (sync) | `labor-performance` | `GET /task-types/{taskType}/performance` when `ProposePathPlan` has no caller rate ([ADR 0012](../adr/0012-measured-rate-feed-for-propose-path-plan.md)) | `LABOR_PERFORMANCE_MODE=http` + `LABOR_PERFORMANCE_BASE_URL` (REST rollback) | `kafka-cache`; `permissive` is a boot error |
 | In (async) | `labor-performance` | Kafka `warehouse.labor-performance.events` (`TaskPerformanceRecorded`) into an in-memory cache ([ADR 0019](../adr/0019-labor-performance-cache-consumer.md), [ADR 0020](../adr/0020-idle-share-staffing-signal.md)) | `LABOR_PERFORMANCE_MODE=kafka-cache` | on |
 | In (async) | `process-path-management` | Kafka `warehouse.process-path-management.events` (`ProcessPathCreated`/`Updated`/`Deactivated`) into the in-memory process-path catalogue | always (`PATH_CATALOGUE_SOURCE` unset or `kafka`) | on; `file` is a boot error |
 | In (async) | `warehouse-planning` | Kafka `warehouse.warehouse-planning.events` (`LabourPlanCommitted`) into the Postgres labour-plan copy `labour_requirements` ([ADR 0043](../adr/0043-propose-heads-from-the-published-labour-plan.md)) | `LABOUR_PLAN_CONSUMER_GROUP` (required) | always on |
+| In (async) | `workforce-scheduling` | Kafka `warehouse.workforce-scheduling.events` (`QualificationGranted`, `QualificationRevoked`) into the Postgres qualification copy `associate_qualifications`, unioned with the legacy certification list by the AssignLabor gate ([ADR 0047](../adr/0047-associate-qualifications-as-a-local-copy.md)) | `QUALIFICATION_CONSUMER_GROUP` (optional) | off until the group is set |
 
 The Helm chart defaults the installed-capacity edge to `http` against
 fulfillment-execution's in-cluster Service (`config.installedCapacityMode`,
-`config.fulfillmentExecutionBaseUrl`). The `warehouse-infra` kind cluster also
+`config.fulfillmentExecutionBaseUrl`). The `warehouse-infra` k3s cluster also
 sets `INSTALLED_CAPACITY_MODE=http` (through `extraEnv`, which wins over the
 chart ConfigMap), `LABOR_PERFORMANCE_MODE=kafka-cache` and
 `PATH_CATALOGUE_SOURCE=kafka`, all of which the binary accepts. All of these
@@ -37,7 +38,7 @@ edges are therefore live there.
 | | |
 | --- | --- |
 | **Topic** | `warehouse.workforce.events` |
-| **Event** | `com.warehouse.wes.workforce-management.shiftplan.ShiftPlanCommitted` — the only type on this topic |
+| **Event** | `com.warehouse.wes.workforce-management.shiftplan.ShiftPlanCommitted`; the topic also carries the two attendance types `...associate.AssociateShiftStarted` and `...associate.AssociateShiftEnded` ([ADR 0046](../adr/0046-attendance-events-on-the-integration-topic.md)) |
 | **Trigger** | a successful `CommitShiftPlan` |
 | **Fan-out** | **one message per `PathPlan` line** |
 | **Client** | `github.com/segmentio/kafka-go` |
@@ -125,7 +126,7 @@ Helpers live in one package, `internal/adapters/kafka/cloudevents`
 
 This repo's `docker-compose.yml` runs a Postgres 16 and a single-node Kafka
 (`docker compose up -d --wait`, broker on `localhost:9092`); the fleet's shared
-kind-cluster broker works too.
+k3s-cluster broker works too.
 
 ```bash
 export DATABASE_URL="postgres://workforce:workforce@localhost:5432/workforce?sslmode=disable"
@@ -150,8 +151,8 @@ kafka-console-consumer.sh \
 
 ## What is deliberately not published
 
-`LaborAssigned`, `LaborReassigned` and `PathUnderstaffed` never go on the
-integration topic; they reach only this service's own analytics topic. Since
+`LaborAssigned`, `LaborReassigned`, `PathUnderstaffed`, `AssociateCertified`
+and the two break events never go on the integration topic; they reach only this service's own analytics topic. Since
 [ADR 0034](../adr/0034-site-scoped-staffing-gap.md) the analytics
 `PathUnderstaffed` carries an optional `site_code` (additive, still `v1`):
 present when the gap was computed for one canonical site, absent when it was
@@ -201,6 +202,19 @@ the third feeds a durable Postgres copy:
   `warehouse.warehouse-planning.events.dlq`. It supplies the heads of a proposal made
   from the labour plan and the optional `requiredHeads` on staffing-gap and committed
   plan lines.
+- **`warehouse.workforce-scheduling.events`**
+  (`internal/adapters/inbound/kafka.QualificationConsumer`, stable group
+  `QUALIFICATION_CONSUMER_GROUP`, optional: unset = off,
+  [ADR 0047](../adr/0047-associate-qualifications-as-a-local-copy.md)). Only
+  `com.warehouse.wms.workforce-scheduling.associate.QualificationGranted` and `...QualificationRevoked`
+  are acted on (the producer's subdomain segment is `wms`); the CloudEvents `id` is claimed and the
+  `associate_qualifications` row saved under the version guard of its associate and name in one unit
+  of work; a revoke that arrives first is kept as a tombstone; names are compared byte for byte;
+  poison (a message that breaks the contract, or a write the store refuses for the data) goes to
+  `warehouse.workforce-scheduling.events.dlq`, while a database blip is retried with a capped backoff and
+  never dead-lettered. It feeds the AssignLabor gate, which accepts
+  the union of the copy and the deprecated certification list. Pinned contract:
+  `internal/adapters/inbound/kafka/testdata/workforce-scheduling.asyncapi.yaml`.
 
 The two cache consumers decode every message with the CloudEvents SDK, dispatch on the
 full `type` (`com.warehouse.wes.process-path-management.processpath.ProcessPathCreated`

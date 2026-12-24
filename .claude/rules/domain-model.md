@@ -59,6 +59,13 @@ paths:
   a second path always ends the first active one and raises
   `LaborReassigned`, rather than rejecting on conflict. Assignment requires
   the associate holds the path's required certification, or it is rejected.
+  "Holds" is the UNION (ADR 0047, strangler window) of the associate's own
+  certification list and the local copy of workforce-scheduling's
+  qualification events (`associate_qualifications`): a non-revoked qualification
+  named EXACTLY the required string (byte for byte, `Pick` is not `pick`) whose
+  window contains the UTC day of the clock, both ends inclusive (an interim
+  limit: the producer's days are the site's local dates; the gate takes the
+  shift's local date later, ADR 0047).
 - **AssociateShift**: cannot be assigned while on a logged break; hours
   logged must not exceed a configured max-hours-per-shift limit
   (`MAX_HOURS_PER_SHIFT`, default 8).
@@ -84,14 +91,16 @@ Design decisions worth calling out:
 `AssociateCertified`, `AssociateBreakStarted`, `AssociateBreakEnded`,
 `LaborAssigned`, `LaborReassigned`, `PathUnderstaffed`, `AssociateShiftEnded`.
 
-Full catalog is documented in `apis/asyncapi.yaml`; only `ShiftPlanCommitted`
-is published externally today (see rules/integrations.md) — the rest are
-raised and consumed in-process.
+Full catalog is documented in `apis/asyncapi.yaml`; only `ShiftPlanCommitted`,
+`AssociateShiftStarted` and `AssociateShiftEnded` are published externally
+(ADR 0046, see rules/integrations.md) — the rest reach only the analytics topic.
 
 ## Use cases (application layer, `internal/application/usecases/`)
 
 1. `StartAssociateShift(associateId, certifications, siteCode?) -> AssociateShift`
-2. `CertifyAssociate(associateId, certification)` — adds a certification
+2. `CertifyAssociate(associateId, certification)` — DEPRECATED (ADR 0047:
+   workforce-scheduling owns the registry; the route answers
+   `Deprecation: true`) — adds a certification
 3. `ProposePathPlan(siteCode, charge-per-path, plannedRate) -> proposed heads`
    — pure computation: `heads = ceil(charge / resolvedRate)`; does not commit.
    `plannedRate` is optional — omit it (or send `<= 0`) to fall back to a
@@ -128,7 +137,7 @@ raised and consumed in-process.
 | Method | Path | Use case |
 |---|---|---|
 | POST | `/associates/{id}/shift-starts` | StartAssociateShift (optional `siteCode`, ADR-0034) |
-| POST | `/associates/{id}/certifications` | CertifyAssociate |
+| POST | `/associates/{id}/certifications` | CertifyAssociate (DEPRECATED, answers `Deprecation: true`, ADR 0047) |
 | POST | `/paths/{pathId}/plan-proposals` | ProposePathPlan |
 | POST | `/shift-plans` | CommitShiftPlan (keyed; fleet REST guideline, ADR-0040) |
 | POST | `/associates/{id}/assignments` | AssignLabor (keyed; fleet REST guideline, ADR-0040) |

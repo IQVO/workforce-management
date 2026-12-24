@@ -260,6 +260,17 @@ subscriptions:
       process: labour-plan-copy
       useCases: [RecordLabourRequirement]
       purpose: Keep the local copy of the published labour plan (planned heads per site, shift and path) that ProposePathPlan reads and the staffing gap shows as requiredHeads.
+  - id: consume-workforce-scheduling-qualification-events
+    operation:
+      asset: workforce-scheduling/asyncapi
+      id: publishWorkforceSchedulingEvents
+      consumerOperation: consumeWorkforceSchedulingEvents
+      event: { channel: warehouse.workforce-scheduling.events, types: [com.warehouse.wms.workforce-scheduling.associate.QualificationGranted, com.warehouse.wms.workforce-scheduling.associate.QualificationRevoked] }
+    business:
+      capability: workforce.associate-roster
+      process: qualification-copy
+      useCases: [RecordQualification]
+      purpose: Keep the local copy of the associates' qualifications (name, window, version) that the AssignLabor gate unions with the legacy certification list.
   - id: consume-labor-performance-task-performance-recorded
     operation:
       asset: labor-performance/asyncapi
