@@ -17,8 +17,10 @@ info:
     description: Events raised by the WorkProfile aggregate of one associate.
   - name: work-rule-policy
     description: Events raised by the WorkRulePolicy aggregate of one site.
+  - name: schedule
+    description: Events raised by the WorkSchedule aggregate, the roster of one site for one period.
   description: |-
-    Event catalog for the **workforce-scheduling** bounded context (WMS subdomain): the dated shift calendar of every site, the qualifications of every associate and the work rules of every site (ADR 0001, ADR 0005, ADR 0009, ADR 0010, ADR 0011, ADR 0012).
+    Event catalog for the **workforce-scheduling** bounded context (WMS subdomain): the dated shift calendar of every site, the qualifications of every associate, the work rules of every site and the roster of every site (ADR 0001, ADR 0005, ADR 0009, ADR 0010, ADR 0011, ADR 0012, ADR 0013).
 
     **Published.** The `ScheduledShift` aggregate raises two events, `ShiftScheduled` and `ShiftCancelled`, both on `warehouse.workforce-scheduling.events` (the integration topic; the analytics topic carries no calendar fact, ADR 0003). A reschedule raises `ShiftScheduled` again with the new window and breaks and a higher `version`; there is no separate reschedule event. A shift pattern raises no event. Every event is written through a **transactional outbox**: the aggregate row, the idempotency answer and the already-encoded event commit in ONE database transaction and a relay publishes them to Kafka, at-least-once (the CloudEvents `id` is stored with the outbox row, so a retry republishes the same `id`). Kafka key = the scheduled shift id, so one shift's events stay ordered on one partition.
 
@@ -26,9 +28,11 @@ info:
 
     **Published, work rules.** The `WorkRulePolicy` aggregate of a site raises ONE event on the same topic, `WorkRulePolicyChanged`: the first definition of the policy and every later change are the same event, carrying the whole policy (`max_shift_minutes`, `min_rest_minutes`, `max_weekly_minutes`, `max_consecutive_days`, `publish_notice_days`) and the `version` the command produced (1 for the definition, then +1 per effective change; a change that leaves the values as they were raises nothing). A policy is replaced, never removed, so there is no removal event. Kafka key = the site code, so one site's events stay ordered on one partition. `max_shift_minutes` is at most 960, the ceiling of the shift calendar: a site can only narrow it. A tighter policy does not touch the shifts already scheduled and raises no event for them (ADR 0012).
 
+    **Published, the roster.** The `WorkSchedule` aggregate, the plan of who works which scheduled shift at a site over a period of 1 to 42 days, raises three events on the same topic. `SchedulePublished` is raised once, when the schedule is published; it is followed by one `AssociateScheduled` per assignment, ALL AT THE SAME `version`. After the publication every amendment raises `AssociateScheduled` (an assignment was added) or `AssociateUnscheduled` (one was removed) at the next `version`, with `late` true when the shift starts before the moment of the change plus the `publish_notice_days` of the policy of the site. A DRAFT is private working state: nothing is announced until it is published. Kafka key and CloudEvents subject: `<site>/<from>/<to>` for `SchedulePublished` and `<site>/<from>/<to>/<associate_id>` for `AssociateScheduled` and `AssociateUnscheduled`, so the events about one associate of one schedule (an assignment, its removal, the assignment again) stay in order on one partition, while the assignments of a roster, which a publication raises all at once and which no consumer needs in an order among themselves, do not queue behind one another in the outbox relay (it sends one row of a key per pass). The key is a partition key, not a reference to parse: read the fields from `data`. Instants of the shift are UTC; `from` and `to` are the days of the schedule in the zone of the site (ADR 0013).
+
     **Consumed.** None yet. ADR 0003 plans `LabourPlanCommitted`, the two attendance events and the process-path catalogue; each is added here when its consumer ships, copied from its producer's own contract.
 
-    **Envelope (mandatory).** CloudEvents 1.0, structured content mode, Kafka header `content-type: application/cloudevents+json; charset=UTF-8`, and the W3C `traceparent` (and `tracestate`) of the request that raised the event. `specversion`, `id`, `source` (`/warehouse/workforce-scheduling`), `type`, `subject`, `time`, `datacontenttype` (`application/json`) and `dataschema` (`urn:warehouse:workforce-scheduling:events:<EventName>:v1`) are all required. Type = `com.warehouse.wms.workforce-scheduling.<entity>.<EventName>`, the entity being `shift`, `associate` or `work-rule-policy`. A breaking payload change is a new `.v2` type with its own dataschema, never a mutation. Dispatch on the full `type` and ignore unknown types.
+    **Envelope (mandatory).** CloudEvents 1.0, structured content mode, Kafka header `content-type: application/cloudevents+json; charset=UTF-8`, and the W3C `traceparent` (and `tracestate`) of the request that raised the event. `specversion`, `id`, `source` (`/warehouse/workforce-scheduling`), `type`, `subject`, `time`, `datacontenttype` (`application/json`) and `dataschema` (`urn:warehouse:workforce-scheduling:events:<EventName>:v1`) are all required. Type = `com.warehouse.wms.workforce-scheduling.<entity>.<EventName>`, the entity being `shift`, `associate`, `work-rule-policy` or `schedule`. A breaking payload change is a new `.v2` type with its own dataschema, never a mutation. Dispatch on the full `type` and ignore unknown types.
 
     **What a consumer must do.** Delivery is at-least-once, and a parked event that an operator re-arms can arrive after newer events of its shift, so receive order is not the order of events. (1) **Dedupe by the CloudEvents `id`.** (2) **Keep the highest `version` per `scheduled_shift_id`**: apply an event only when its `version` is higher than the one held, and never apply by receive order or receive time. (3) **Tombstone a cancel that arrives first**: `ShiftCancelled` carries the site, the date, the code and the `version`, so a consumer that has never seen the shift records it as cancelled at that version, and a later `ShiftScheduled` of a lower version is refused. `ShiftCancelled` is terminal: no higher-versioned `ShiftScheduled` follows it.
 
@@ -36,7 +40,9 @@ info:
 
     **What a consumer of the work rule event must do.** The same delivery rules hold. (1) **Dedupe by the CloudEvents `id`.** (2) **Keep the highest `version` per `site`**: apply an event only when its `version` is higher than the one held for that site, never by receive order, because a parked event that an operator re-arms can arrive after a newer one. The event is the whole policy, so there is nothing to merge. (3) A site that never received an event has no policy here: a consumer keeps its own default for it (workforce-management keeps its environment limit as the fallback, ADR 0012). (4) Never infer a removal from silence: a policy is replaced, never removed.
 
-    **Conventions.** `data` is snake_case; the date of a shift is the site's local date (`YYYY-MM-DD`) and so are the days of a qualification window; instants are RFC 3339 (a shift's with the offset it stores, `occurred_at` in UTC); codes are opaque; an associate is an opaque id and no name, contact detail or pay travels in these events.
+    **What a consumer of the roster events must do.** The same delivery rules hold. (1) **Dedupe by the CloudEvents `id`.** (2) **Keep the highest `version` per (schedule, `associate_id`, `scheduled_shift_id`)**: apply an event about an assignment only when its `version` is higher than the one held for that assignment, never by receive order. (3) **An `AssociateUnscheduled` that arrives before its `AssociateScheduled` is a tombstone**: record the assignment as removed at that `version` and refuse a later `AssociateScheduled` of a lower one. (4) **Tie-break at publication**: `SchedulePublished` and the per-assignment events are raised at the SAME `version` and sit on different keys (the schedule's for the publication, the associate's for each assignment), so they are independent of one another and may arrive in any order: a consumer must not wait for the count or assume an order among them, and order is promised only per (schedule, `associate_id`): `assignment_count` says how many `AssociateScheduled` events of that `version` exist. (5) A schedule that was never announced is a draft: there is nothing to infer from silence.
+
+    **Conventions.** `data` is snake_case; the date of a shift is the site's local date (`YYYY-MM-DD`) and so are the days of a qualification window and the `from` and `to` of a schedule; instants are RFC 3339 (a shift's with the offset it stores, except the shift window of a roster event and `occurred_at`, which are UTC); codes are opaque; an associate is an opaque id and no name, contact detail or pay travels in these events.
 servers:
   production:
     host: '{brokers}'
@@ -50,7 +56,7 @@ channels:
   workforceSchedulingEvents:
     address: warehouse.workforce-scheduling.events
     title: workforce-scheduling integration topic
-    description: This service's integration topic. Written by the outbox relay; key = the id of the aggregate (the scheduled shift id, the associate id, the site code). Every message carries the CloudEvents content-type header and the trace context of the request that raised it.
+    description: This service's integration topic. Written by the outbox relay; key = the id of the aggregate (the scheduled shift id, the associate id, the site code, the schedule key site/from/to for a publication, site/from/to/associate_id for an assignment event). Every message carries the CloudEvents content-type header and the trace context of the request that raised it.
     messages:
       ShiftScheduled:
         $ref: '#/components/messages/ShiftScheduled'
@@ -62,16 +68,23 @@ channels:
         $ref: '#/components/messages/QualificationRevoked'
       WorkRulePolicyChanged:
         $ref: '#/components/messages/WorkRulePolicyChanged'
+      SchedulePublished:
+        $ref: '#/components/messages/SchedulePublished'
+      AssociateScheduled:
+        $ref: '#/components/messages/AssociateScheduled'
+      AssociateUnscheduled:
+        $ref: '#/components/messages/AssociateUnscheduled'
 operations:
   publishWorkforceSchedulingEvents:
     action: send
     title: Publish workforce-scheduling events
-    summary: Publish the shift calendar, work profile and work rule events through the transactional outbox.
-    description: The service sends the events of the ScheduledShift, WorkProfile and WorkRulePolicy aggregates to `warehouse.workforce-scheduling.events`. Consumers route on the full `type`.
+    summary: Publish the shift calendar, work profile, work rule and roster events through the transactional outbox.
+    description: The service sends the events of the ScheduledShift, WorkProfile, WorkRulePolicy and WorkSchedule aggregates to `warehouse.workforce-scheduling.events`. Consumers route on the full `type`.
     tags:
     - name: shift
     - name: associate
     - name: work-rule-policy
+    - name: schedule
     channel:
       $ref: '#/channels/workforceSchedulingEvents'
     messages:
@@ -80,6 +93,9 @@ operations:
     - $ref: '#/channels/workforceSchedulingEvents/messages/QualificationGranted'
     - $ref: '#/channels/workforceSchedulingEvents/messages/QualificationRevoked'
     - $ref: '#/channels/workforceSchedulingEvents/messages/WorkRulePolicyChanged'
+    - $ref: '#/channels/workforceSchedulingEvents/messages/SchedulePublished'
+    - $ref: '#/channels/workforceSchedulingEvents/messages/AssociateScheduled'
+    - $ref: '#/channels/workforceSchedulingEvents/messages/AssociateUnscheduled'
 components:
   messages:
     ShiftScheduled:
@@ -330,6 +346,138 @@ components:
             publish_notice_days: 7
             version: 2
             occurred_at: '2026-12-01T13:00:00Z'
+    SchedulePublished:
+      x-no-consumer-reason: 'pending: workforce-management is the intended consumer (ADR 0013): it keeps a copy of the roster per associate and shift and declares this type in its own asyncapi when its consumer lands, and this reason is deleted then'
+      name: SchedulePublished
+      title: SchedulePublished
+      summary: A schedule was published.
+      description: "CloudEvents 1.0 structured event of type `com.warehouse.wms.workforce-scheduling.schedule.SchedulePublished`. The publication of one schedule, with the `version` the command produced and how many assignments it holds. It names no assignee: one `AssociateScheduled` per assignment follows it at the SAME `version`."
+      contentType: application/cloudevents+json
+      headers:
+        $ref: '#/components/schemas/EventHeaders'
+      payload:
+        $ref: '#/components/schemas/SchedulePublishedEvent'
+      bindings:
+        kafka:
+          key:
+            type: string
+            description: "The schedule key, site/from/to (the CloudEvents subject): every event of one schedule, its amendments in order, stays on one partition."
+      examples:
+      - name: published
+        payload:
+          specversion: '1.0'
+          id: 9f7c2a1e-4b3d-4c5a-8e6f-1a2b3c4d5e0a
+          source: /warehouse/workforce-scheduling
+          type: com.warehouse.wms.workforce-scheduling.schedule.SchedulePublished
+          subject: WH1/2026-12-21/2027-01-17
+          datacontenttype: application/json
+          dataschema: urn:warehouse:workforce-scheduling:events:SchedulePublished:v1
+          time: '2026-12-01T13:00:00Z'
+          data:
+            site: WH1
+            from: '2026-12-21'
+            to: '2027-01-17'
+            version: 4
+            assignment_count: 2
+            occurred_at: '2026-12-01T13:00:00Z'
+    AssociateScheduled:
+      x-no-consumer-reason: 'pending: workforce-management is the intended consumer (ADR 0013): it keeps a copy of the roster per associate and shift and declares this type in its own asyncapi when its consumer lands, and this reason is deleted then'
+      name: AssociateScheduled
+      title: AssociateScheduled
+      summary: An associate was scheduled on a shift.
+      description: "CloudEvents 1.0 structured event of type `com.warehouse.wms.workforce-scheduling.schedule.AssociateScheduled`. Raised for every assignment of a publication and for every assignment added to a published schedule (an amendment). `late` is true when the shift starts before the moment of the change plus the `publish_notice_days` of the site. Keep the highest `version` per (schedule, `associate_id`, `scheduled_shift_id`)."
+      contentType: application/cloudevents+json
+      headers:
+        $ref: '#/components/schemas/EventHeaders'
+      payload:
+        $ref: '#/components/schemas/AssociateScheduledEvent'
+      bindings:
+        kafka:
+          key:
+            type: string
+            description: "The schedule key and the associate, site/from/to/associate_id (the CloudEvents subject): the events about one associate of one schedule, in order, stay on one partition; the assignments of a roster do not share a key."
+      examples:
+      - name: scheduled
+        payload:
+          specversion: '1.0'
+          id: 9f7c2a1e-4b3d-4c5a-8e6f-1a2b3c4d5e0b
+          source: /warehouse/workforce-scheduling
+          type: com.warehouse.wms.workforce-scheduling.schedule.AssociateScheduled
+          subject: WH1/2026-12-21/2027-01-17/EMP-1042
+          datacontenttype: application/json
+          dataschema: urn:warehouse:workforce-scheduling:events:AssociateScheduled:v1
+          time: '2026-12-01T13:00:00Z'
+          data:
+            site: WH1
+            from: '2026-12-21'
+            to: '2027-01-17'
+            associate_id: EMP-1042
+            scheduled_shift_id: 0194f3c2-7b1a-7c3e-8a5d-1234567890ab
+            intended_path: PICK
+            shift_start: '2027-01-13T01:00:00Z'
+            shift_end: '2027-01-13T09:00:00Z'
+            late: false
+            version: 4
+            occurred_at: '2026-12-01T13:00:00Z'
+      - name: late
+        payload:
+          specversion: '1.0'
+          id: 9f7c2a1e-4b3d-4c5a-8e6f-1a2b3c4d5e0c
+          source: /warehouse/workforce-scheduling
+          type: com.warehouse.wms.workforce-scheduling.schedule.AssociateScheduled
+          subject: WH1/2026-12-21/2027-01-17/EMP-2001
+          datacontenttype: application/json
+          dataschema: urn:warehouse:workforce-scheduling:events:AssociateScheduled:v1
+          time: '2026-12-20T12:00:00Z'
+          data:
+            site: WH1
+            from: '2026-12-21'
+            to: '2027-01-17'
+            associate_id: EMP-2001
+            scheduled_shift_id: 0194f3c2-7b1a-7c3e-8a5d-1234567890ad
+            shift_start: '2026-12-23T11:00:00Z'
+            shift_end: '2026-12-23T19:00:00Z'
+            late: true
+            version: 5
+            occurred_at: '2026-12-20T12:00:00Z'
+    AssociateUnscheduled:
+      x-no-consumer-reason: 'pending: workforce-management is the intended consumer (ADR 0013): it keeps a copy of the roster per associate and shift and declares this type in its own asyncapi when its consumer lands, and this reason is deleted then'
+      name: AssociateUnscheduled
+      title: AssociateUnscheduled
+      summary: An associate was taken off a shift.
+      description: "CloudEvents 1.0 structured event of type `com.warehouse.wms.workforce-scheduling.schedule.AssociateUnscheduled`. Raised when an assignment of a published schedule is removed; it carries the keys of `AssociateScheduled`. Keep the highest `version` per (schedule, `associate_id`, `scheduled_shift_id`): one that arrives before the `AssociateScheduled` it removes is a tombstone."
+      contentType: application/cloudevents+json
+      headers:
+        $ref: '#/components/schemas/EventHeaders'
+      payload:
+        $ref: '#/components/schemas/AssociateUnscheduledEvent'
+      bindings:
+        kafka:
+          key:
+            type: string
+            description: "The schedule key and the associate, site/from/to/associate_id (the CloudEvents subject): the events about one associate of one schedule, in order, stay on one partition; the assignments of a roster do not share a key."
+      examples:
+      - name: unscheduled
+        payload:
+          specversion: '1.0'
+          id: 9f7c2a1e-4b3d-4c5a-8e6f-1a2b3c4d5e0d
+          source: /warehouse/workforce-scheduling
+          type: com.warehouse.wms.workforce-scheduling.schedule.AssociateUnscheduled
+          subject: WH1/2026-12-21/2027-01-17/EMP-2001
+          datacontenttype: application/json
+          dataschema: urn:warehouse:workforce-scheduling:events:AssociateUnscheduled:v1
+          time: '2026-12-20T13:00:00Z'
+          data:
+            site: WH1
+            from: '2026-12-21'
+            to: '2027-01-17'
+            associate_id: EMP-2001
+            scheduled_shift_id: 0194f3c2-7b1a-7c3e-8a5d-1234567890ac
+            shift_start: '2027-01-13T11:00:00Z'
+            shift_end: '2027-01-13T19:00:00Z'
+            late: false
+            version: 6
+            occurred_at: '2026-12-20T13:00:00Z'
   schemas:
     ShiftScheduledData:
       type: object
@@ -549,6 +697,163 @@ components:
           type: string
           format: date-time
           description: "When the command was received (UTC), never earlier than the occurred_at of the previous version of the site (a clock behind it is raised to it); equal to the CloudEvents time. Order by version, not by this instant."
+    SchedulePublishedData:
+      type: object
+      description: "The publication of one schedule. It names no assignee: every assignment has its own `AssociateScheduled` at this version."
+      required:
+      - site
+      - from
+      - to
+      - version
+      - assignment_count
+      - occurred_at
+      properties:
+        site:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: The site code (1 to 64 bytes) of the schedule.
+        from:
+          type: string
+          pattern: '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+          description: First day of the schedule, YYYY-MM-DD in the zone of the site.
+        to:
+          type: string
+          pattern: '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+          description: Last day of the schedule, YYYY-MM-DD in the zone of the site, both ends included.
+        version:
+          type: integer
+          minimum: 2
+          description: The version of the schedule the publication produced; the `AssociateScheduled` events of the publication carry the same one.
+        assignment_count:
+          type: integer
+          minimum: 0
+          maximum: 5000
+          description: How many assignments the schedule held when it was published, and so how many `AssociateScheduled` events share its version.
+        occurred_at:
+          type: string
+          format: date-time
+          description: When the publication was received (UTC); equal to the CloudEvents time.
+    AssociateScheduledData:
+      type: object
+      description: One assignment of a schedule, announced when it is published or added to a published schedule.
+      required:
+      - site
+      - from
+      - to
+      - associate_id
+      - scheduled_shift_id
+      - shift_start
+      - shift_end
+      - late
+      - version
+      - occurred_at
+      properties:
+        site:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: The site code (1 to 64 bytes) of the schedule.
+        from:
+          type: string
+          pattern: '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+          description: First day of the schedule, YYYY-MM-DD in the zone of the site.
+        to:
+          type: string
+          pattern: '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+          description: Last day of the schedule, YYYY-MM-DD in the zone of the site, both ends included. A schedule spans 1 to 42 days.
+        associate_id:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: The opaque id of the associate. No name, contact detail or pay travels here.
+        scheduled_shift_id:
+          type: string
+          description: The id of the scheduled shift (a lower-case version 7 UUID), minted by this context.
+        intended_path:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: The path the associate is intended for, the qualification name compared byte for byte. Left out when the assignment names none.
+        shift_start:
+          type: string
+          format: date-time
+          description: When the shift starts (UTC), as the calendar had it when the roster was judged.
+        shift_end:
+          type: string
+          format: date-time
+          description: When the shift ends (UTC).
+        late:
+          type: boolean
+          description: True when the shift starts before the moment of the change plus the `publish_notice_days` of the policy of the site (none without a policy). Always false in a publication.
+        version:
+          type: integer
+          minimum: 1
+          description: The version of the schedule after the command. A publication raises every event at one version; each amendment adds one. Keep the highest per (schedule, associate_id, scheduled_shift_id).
+        occurred_at:
+          type: string
+          format: date-time
+          description: When the command was received (UTC); equal to the CloudEvents time. Order by version, not by this instant.
+    AssociateUnscheduledData:
+      type: object
+      description: One assignment removed from a published schedule; the keys of `AssociateScheduled`.
+      required:
+      - site
+      - from
+      - to
+      - associate_id
+      - scheduled_shift_id
+      - shift_start
+      - shift_end
+      - late
+      - version
+      - occurred_at
+      properties:
+        site:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: The site code (1 to 64 bytes) of the schedule.
+        from:
+          type: string
+          pattern: '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+          description: First day of the schedule, YYYY-MM-DD in the zone of the site.
+        to:
+          type: string
+          pattern: '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+          description: Last day of the schedule, YYYY-MM-DD in the zone of the site, both ends included. A schedule spans 1 to 42 days.
+        associate_id:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: The opaque id of the associate. No name, contact detail or pay travels here.
+        scheduled_shift_id:
+          type: string
+          description: The id of the scheduled shift (a lower-case version 7 UUID), minted by this context.
+        intended_path:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: The path the associate is intended for, the qualification name compared byte for byte. Left out when the assignment names none.
+        shift_start:
+          type: string
+          format: date-time
+          description: When the shift starts (UTC), as the calendar had it when the roster was judged.
+        shift_end:
+          type: string
+          format: date-time
+          description: When the shift ends (UTC).
+        late:
+          type: boolean
+          description: True when the shift starts before the moment of the change plus the `publish_notice_days` of the policy of the site (none without a policy). Always false in a publication.
+        version:
+          type: integer
+          minimum: 1
+          description: The version of the schedule after the command. A publication raises every event at one version; each amendment adds one. Keep the highest per (schedule, associate_id, scheduled_shift_id).
+        occurred_at:
+          type: string
+          format: date-time
+          description: When the command was received (UTC); equal to the CloudEvents time. Order by version, not by this instant.
     ShiftScheduledEvent:
       type: object
       description: The CloudEvents 1.0 envelope of ShiftScheduled.
@@ -764,6 +1069,135 @@ components:
           const: urn:warehouse:workforce-scheduling:events:WorkRulePolicyChanged:v1
         data:
           $ref: '#/components/schemas/WorkRulePolicyChangedData'
+    SchedulePublishedEvent:
+      type: object
+      description: The CloudEvents 1.0 envelope of SchedulePublished.
+      required:
+      - specversion
+      - id
+      - source
+      - type
+      - subject
+      - time
+      - datacontenttype
+      - dataschema
+      - data
+      properties:
+        specversion:
+          type: string
+          const: '1.0'
+        id:
+          type: string
+          minLength: 1
+          description: 'CloudEvents id (UUID version 4), minted once for the occurrence and stored with the outbox row: a relay retry republishes the same id. Consumers dedupe on it.'
+        source:
+          type: string
+          const: /warehouse/workforce-scheduling
+        type:
+          type: string
+          const: com.warehouse.wms.workforce-scheduling.schedule.SchedulePublished
+        subject:
+          type: string
+          minLength: 1
+          description: The schedule key, site/from/to; also the Kafka message key.
+        time:
+          type: string
+          format: date-time
+          description: When the domain event occurred (UTC).
+        datacontenttype:
+          type: string
+          const: application/json
+        dataschema:
+          type: string
+          const: urn:warehouse:workforce-scheduling:events:SchedulePublished:v1
+        data:
+          $ref: '#/components/schemas/SchedulePublishedData'
+    AssociateScheduledEvent:
+      type: object
+      description: The CloudEvents 1.0 envelope of AssociateScheduled.
+      required:
+      - specversion
+      - id
+      - source
+      - type
+      - subject
+      - time
+      - datacontenttype
+      - dataschema
+      - data
+      properties:
+        specversion:
+          type: string
+          const: '1.0'
+        id:
+          type: string
+          minLength: 1
+          description: 'CloudEvents id (UUID version 4), minted once for the occurrence and stored with the outbox row: a relay retry republishes the same id. Consumers dedupe on it.'
+        source:
+          type: string
+          const: /warehouse/workforce-scheduling
+        type:
+          type: string
+          const: com.warehouse.wms.workforce-scheduling.schedule.AssociateScheduled
+        subject:
+          type: string
+          minLength: 1
+          description: The schedule key and the associate, site/from/to/associate_id; also the Kafka message key.
+        time:
+          type: string
+          format: date-time
+          description: When the domain event occurred (UTC).
+        datacontenttype:
+          type: string
+          const: application/json
+        dataschema:
+          type: string
+          const: urn:warehouse:workforce-scheduling:events:AssociateScheduled:v1
+        data:
+          $ref: '#/components/schemas/AssociateScheduledData'
+    AssociateUnscheduledEvent:
+      type: object
+      description: The CloudEvents 1.0 envelope of AssociateUnscheduled.
+      required:
+      - specversion
+      - id
+      - source
+      - type
+      - subject
+      - time
+      - datacontenttype
+      - dataschema
+      - data
+      properties:
+        specversion:
+          type: string
+          const: '1.0'
+        id:
+          type: string
+          minLength: 1
+          description: 'CloudEvents id (UUID version 4), minted once for the occurrence and stored with the outbox row: a relay retry republishes the same id. Consumers dedupe on it.'
+        source:
+          type: string
+          const: /warehouse/workforce-scheduling
+        type:
+          type: string
+          const: com.warehouse.wms.workforce-scheduling.schedule.AssociateUnscheduled
+        subject:
+          type: string
+          minLength: 1
+          description: The schedule key and the associate, site/from/to/associate_id; also the Kafka message key.
+        time:
+          type: string
+          format: date-time
+          description: When the domain event occurred (UTC).
+        datacontenttype:
+          type: string
+          const: application/json
+        dataschema:
+          type: string
+          const: urn:warehouse:workforce-scheduling:events:AssociateUnscheduled:v1
+        data:
+          $ref: '#/components/schemas/AssociateUnscheduledData'
     EventHeaders:
       type: object
       description: The Kafka headers every message carries. `content-type` marks the structured CloudEvents mode; `traceparent` and `tracestate` are the W3C trace context of the request that raised the event, captured when the event was written (not when the relay sent it).
