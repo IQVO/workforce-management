@@ -7,7 +7,10 @@ package kafka
 // contract is the PINNED copy of workforce-scheduling's own apis/asyncapi.yaml
 // (testdata/workforce-scheduling.asyncapi.yaml, registered in
 // contracts/pinned.json; the pinned-contracts CI job fails when the copy drifts
-// from IQVO/workforce-scheduling@develop). The producer's file is AsyncAPI 3.0:
+// from IQVO/workforce-scheduling@develop). Provenance: copied verbatim from
+// IQVO/workforce-scheduling develop at 548ca9a, which added the work-rule policy
+// event to the same topic; this consumer does not act on it and ignores it like
+// the shift events. The producer's file is AsyncAPI 3.0:
 // channel messages and operations, examples under components.messages.
 //
 // Golden fixtures are the producer spec's OWN examples, never hand-written.
@@ -166,6 +169,37 @@ func TestQualificationConsumerIgnoresTheProducersShiftEvents(t *testing.T) {
 		m, err := decodeQualification(s.example(t, c.msg, c.name))
 		if err != nil || m.relevant {
 			t.Errorf("%s/%s: decode = %+v, %v; want ignored without error", c.msg, c.name, m, err)
+		}
+	}
+}
+
+// The work-rule policy event shares the topic and is not consumed here: every
+// example the producer publishes decodes to "not ours", never to a record and
+// never to an error (which would park a valid message as poison).
+func TestQualificationConsumerIgnoresTheProducersWorkRulePolicyEvent(t *testing.T) {
+	s := loadPinnedScheduling(t)
+	examples := s.Components.Messages["WorkRulePolicyChanged"].Examples
+	if len(examples) == 0 {
+		t.Fatal("the pinned spec carries no WorkRulePolicyChanged example")
+	}
+	for _, ex := range examples {
+		raw := s.example(t, "WorkRulePolicyChanged", ex.Name)
+		m, err := decodeQualification(raw)
+		if err != nil || m.relevant {
+			t.Errorf("WorkRulePolicyChanged/%s: decode = %+v, %v; want ignored without error", ex.Name, m, err)
+		}
+	}
+}
+
+// A message the producer adds to the channel has to be decided on: either this
+// consumer acts on it, or it is named here as ignored, deliberately.
+func TestEveryMessageOfThePinnedChannelIsConsumedOrDeliberatelyIgnored(t *testing.T) {
+	s := loadPinnedScheduling(t)
+	consumed := []string{"QualificationGranted", "QualificationRevoked"}
+	ignored := []string{"ShiftScheduled", "ShiftCancelled", "WorkRulePolicyChanged"}
+	for name := range s.Channels["workforceSchedulingEvents"].Messages {
+		if !slices.Contains(consumed, name) && !slices.Contains(ignored, name) {
+			t.Errorf("the pinned channel carries %s: decide whether this consumer acts on it or add it to the ignored list with its own test", name)
 		}
 	}
 }

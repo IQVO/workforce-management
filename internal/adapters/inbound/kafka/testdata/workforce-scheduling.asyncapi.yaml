@@ -15,20 +15,26 @@ info:
     description: Events raised by the ScheduledShift aggregate.
   - name: associate
     description: Events raised by the WorkProfile aggregate of one associate.
+  - name: work-rule-policy
+    description: Events raised by the WorkRulePolicy aggregate of one site.
   description: |-
-    Event catalog for the **workforce-scheduling** bounded context (WMS subdomain): the dated shift calendar of every site and the qualifications of every associate (ADR 0001, ADR 0005, ADR 0009, ADR 0010, ADR 0011).
+    Event catalog for the **workforce-scheduling** bounded context (WMS subdomain): the dated shift calendar of every site, the qualifications of every associate and the work rules of every site (ADR 0001, ADR 0005, ADR 0009, ADR 0010, ADR 0011, ADR 0012).
 
     **Published.** The `ScheduledShift` aggregate raises two events, `ShiftScheduled` and `ShiftCancelled`, both on `warehouse.workforce-scheduling.events` (the integration topic; the analytics topic carries no calendar fact, ADR 0003). A reschedule raises `ShiftScheduled` again with the new window and breaks and a higher `version`; there is no separate reschedule event. A shift pattern raises no event. Every event is written through a **transactional outbox**: the aggregate row, the idempotency answer and the already-encoded event commit in ONE database transaction and a relay publishes them to Kafka, at-least-once (the CloudEvents `id` is stored with the outbox row, so a retry republishes the same `id`). Kafka key = the scheduled shift id, so one shift's events stay ordered on one partition.
 
     **Published, work profile.** The `WorkProfile` aggregate of an associate raises two events on the same topic: `QualificationGranted` (a qualification was granted, or its window was renewed: the full window and the new `version`) and `QualificationRevoked`. Registering a profile and changing its contract raise no event, so the `version` of a profile moves by one on every effective change and the versions a consumer receives are NOT consecutive. Kafka key = the associate id, so one associate's events stay ordered on one partition. A qualification **expires by its dates**: nothing is published on the day after `valid_until`, a consumer compares the window with the day it cares about. The `qualification` string is the certification string of workforce-management, compared byte for byte, case included (ADR 0010).
 
+    **Published, work rules.** The `WorkRulePolicy` aggregate of a site raises ONE event on the same topic, `WorkRulePolicyChanged`: the first definition of the policy and every later change are the same event, carrying the whole policy (`max_shift_minutes`, `min_rest_minutes`, `max_weekly_minutes`, `max_consecutive_days`, `publish_notice_days`) and the `version` the command produced (1 for the definition, then +1 per effective change; a change that leaves the values as they were raises nothing). A policy is replaced, never removed, so there is no removal event. Kafka key = the site code, so one site's events stay ordered on one partition. `max_shift_minutes` is at most 960, the ceiling of the shift calendar: a site can only narrow it. A tighter policy does not touch the shifts already scheduled and raises no event for them (ADR 0012).
+
     **Consumed.** None yet. ADR 0003 plans `LabourPlanCommitted`, the two attendance events and the process-path catalogue; each is added here when its consumer ships, copied from its producer's own contract.
 
-    **Envelope (mandatory).** CloudEvents 1.0, structured content mode, Kafka header `content-type: application/cloudevents+json; charset=UTF-8`, and the W3C `traceparent` (and `tracestate`) of the request that raised the event. `specversion`, `id`, `source` (`/warehouse/workforce-scheduling`), `type`, `subject`, `time`, `datacontenttype` (`application/json`) and `dataschema` (`urn:warehouse:workforce-scheduling:events:<EventName>:v1`) are all required. Type = `com.warehouse.wms.workforce-scheduling.<entity>.<EventName>`, the entity being `shift` or `associate`. A breaking payload change is a new `.v2` type with its own dataschema, never a mutation. Dispatch on the full `type` and ignore unknown types.
+    **Envelope (mandatory).** CloudEvents 1.0, structured content mode, Kafka header `content-type: application/cloudevents+json; charset=UTF-8`, and the W3C `traceparent` (and `tracestate`) of the request that raised the event. `specversion`, `id`, `source` (`/warehouse/workforce-scheduling`), `type`, `subject`, `time`, `datacontenttype` (`application/json`) and `dataschema` (`urn:warehouse:workforce-scheduling:events:<EventName>:v1`) are all required. Type = `com.warehouse.wms.workforce-scheduling.<entity>.<EventName>`, the entity being `shift`, `associate` or `work-rule-policy`. A breaking payload change is a new `.v2` type with its own dataschema, never a mutation. Dispatch on the full `type` and ignore unknown types.
 
     **What a consumer must do.** Delivery is at-least-once, and a parked event that an operator re-arms can arrive after newer events of its shift, so receive order is not the order of events. (1) **Dedupe by the CloudEvents `id`.** (2) **Keep the highest `version` per `scheduled_shift_id`**: apply an event only when its `version` is higher than the one held, and never apply by receive order or receive time. (3) **Tombstone a cancel that arrives first**: `ShiftCancelled` carries the site, the date, the code and the `version`, so a consumer that has never seen the shift records it as cancelled at that version, and a later `ShiftScheduled` of a lower version is refused. `ShiftCancelled` is terminal: no higher-versioned `ShiftScheduled` follows it.
 
     **What a consumer of the qualification events must do.** The same delivery rules hold. (1) **Dedupe by the CloudEvents `id`.** (2) **Keep the highest `version` per associate and qualification**: the `version` belongs to the whole profile, so events about two qualifications of one associate are independent facts and a lower-versioned grant of another name is still news; apply an event about a name only when its `version` is higher than the one held for that name, never by receive order. (3) **Tombstone a revoke that arrives first**: `QualificationRevoked` carries the name and the `version`, so a consumer that has never seen the grant records the name as revoked at that version and refuses a later grant of a lower one. (4) Compare the qualification name exactly as published: never fold case, never normalise (ADR 0010).
+
+    **What a consumer of the work rule event must do.** The same delivery rules hold. (1) **Dedupe by the CloudEvents `id`.** (2) **Keep the highest `version` per `site`**: apply an event only when its `version` is higher than the one held for that site, never by receive order, because a parked event that an operator re-arms can arrive after a newer one. The event is the whole policy, so there is nothing to merge. (3) A site that never received an event has no policy here: a consumer keeps its own default for it (workforce-management keeps its environment limit as the fallback, ADR 0012). (4) Never infer a removal from silence: a policy is replaced, never removed.
 
     **Conventions.** `data` is snake_case; the date of a shift is the site's local date (`YYYY-MM-DD`) and so are the days of a qualification window; instants are RFC 3339 (a shift's with the offset it stores, `occurred_at` in UTC); codes are opaque; an associate is an opaque id and no name, contact detail or pay travels in these events.
 servers:
@@ -44,7 +50,7 @@ channels:
   workforceSchedulingEvents:
     address: warehouse.workforce-scheduling.events
     title: workforce-scheduling integration topic
-    description: This service's integration topic. Written by the outbox relay; key = the id of the aggregate (the scheduled shift id, the associate id). Every message carries the CloudEvents content-type header and the trace context of the request that raised it.
+    description: This service's integration topic. Written by the outbox relay; key = the id of the aggregate (the scheduled shift id, the associate id, the site code). Every message carries the CloudEvents content-type header and the trace context of the request that raised it.
     messages:
       ShiftScheduled:
         $ref: '#/components/messages/ShiftScheduled'
@@ -54,15 +60,18 @@ channels:
         $ref: '#/components/messages/QualificationGranted'
       QualificationRevoked:
         $ref: '#/components/messages/QualificationRevoked'
+      WorkRulePolicyChanged:
+        $ref: '#/components/messages/WorkRulePolicyChanged'
 operations:
   publishWorkforceSchedulingEvents:
     action: send
     title: Publish workforce-scheduling events
-    summary: Publish the shift calendar and work profile events through the transactional outbox.
-    description: The service sends the events of the ScheduledShift and WorkProfile aggregates to `warehouse.workforce-scheduling.events`. Consumers route on the full `type`.
+    summary: Publish the shift calendar, work profile and work rule events through the transactional outbox.
+    description: The service sends the events of the ScheduledShift, WorkProfile and WorkRulePolicy aggregates to `warehouse.workforce-scheduling.events`. Consumers route on the full `type`.
     tags:
     - name: shift
     - name: associate
+    - name: work-rule-policy
     channel:
       $ref: '#/channels/workforceSchedulingEvents'
     messages:
@@ -70,6 +79,7 @@ operations:
     - $ref: '#/channels/workforceSchedulingEvents/messages/ShiftCancelled'
     - $ref: '#/channels/workforceSchedulingEvents/messages/QualificationGranted'
     - $ref: '#/channels/workforceSchedulingEvents/messages/QualificationRevoked'
+    - $ref: '#/channels/workforceSchedulingEvents/messages/WorkRulePolicyChanged'
 components:
   messages:
     ShiftScheduled:
@@ -265,6 +275,61 @@ components:
             qualification: Pick-Ünï
             version: 5
             occurred_at: '2026-12-01T16:00:00Z'
+    WorkRulePolicyChanged:
+      x-no-consumer-reason: 'pending: workforce-management is the intended consumer (ADR 0012): it keeps a copy of the policy per site, with its MAX_HOURS_PER_SHIFT environment limit as the fallback for a site without one, and declares this type in its own asyncapi when its consumer lands, and this reason is deleted then'
+      name: WorkRulePolicyChanged
+      title: WorkRulePolicyChanged
+      summary: The work rules of a site were defined, or changed.
+      description: CloudEvents 1.0 structured event of type `com.warehouse.wms.workforce-scheduling.work-rule-policy.WorkRulePolicyChanged`. The whole policy of the site and the `version` the command produced; the first definition has `version` 1 and each change raises it by one. Keep the highest `version` per `site`.
+      contentType: application/cloudevents+json
+      headers:
+        $ref: '#/components/schemas/EventHeaders'
+      payload:
+        $ref: '#/components/schemas/WorkRulePolicyChangedEvent'
+      bindings:
+        kafka:
+          key:
+            type: string
+            description: The site code (the CloudEvents subject).
+      examples:
+      - name: defined
+        payload:
+          specversion: '1.0'
+          id: 9f7c2a1e-4b3d-4c5a-8e6f-1a2b3c4d5e08
+          source: /warehouse/workforce-scheduling
+          type: com.warehouse.wms.workforce-scheduling.work-rule-policy.WorkRulePolicyChanged
+          subject: WH1
+          datacontenttype: application/json
+          dataschema: urn:warehouse:workforce-scheduling:events:WorkRulePolicyChanged:v1
+          time: '2026-12-01T12:00:00Z'
+          data:
+            site: WH1
+            max_shift_minutes: 600
+            min_rest_minutes: 660
+            max_weekly_minutes: 2880
+            max_consecutive_days: 6
+            publish_notice_days: 14
+            version: 1
+            occurred_at: '2026-12-01T12:00:00Z'
+      - name: changed
+        payload:
+          specversion: '1.0'
+          id: 9f7c2a1e-4b3d-4c5a-8e6f-1a2b3c4d5e09
+          source: /warehouse/workforce-scheduling
+          type: com.warehouse.wms.workforce-scheduling.work-rule-policy.WorkRulePolicyChanged
+          subject: WH1
+          datacontenttype: application/json
+          dataschema: urn:warehouse:workforce-scheduling:events:WorkRulePolicyChanged:v1
+          time: '2026-12-01T13:00:00Z'
+          data:
+            site: WH1
+            max_shift_minutes: 480
+            min_rest_minutes: 720
+            max_weekly_minutes: 2400
+            max_consecutive_days: 5
+            publish_notice_days: 7
+            version: 2
+            occurred_at: '2026-12-01T13:00:00Z'
   schemas:
     ShiftScheduledData:
       type: object
@@ -433,6 +498,57 @@ components:
           type: string
           format: date-time
           description: When the command was received (UTC); equal to the CloudEvents time.
+    WorkRulePolicyChangedData:
+      type: object
+      description: The whole work rule policy of a site, defined or changed. A consumer keeps the highest `version` per site. The longest shift is at most 960 minutes, the ceiling of the shift calendar; a tighter policy does not touch shifts already scheduled.
+      required:
+      - site
+      - max_shift_minutes
+      - min_rest_minutes
+      - max_weekly_minutes
+      - max_consecutive_days
+      - publish_notice_days
+      - version
+      - occurred_at
+      properties:
+        site:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: The site code (1 to 64 bytes). Equal to the CloudEvents subject and the Kafka key.
+        max_shift_minutes:
+          type: integer
+          minimum: 60
+          maximum: 960
+          description: The longest shift the site accepts, in minutes. Never above the 16 hour ceiling of the shift calendar. Enforced today by the shift calendar.
+        min_rest_minutes:
+          type: integer
+          minimum: 0
+          maximum: 2880
+          description: The shortest rest between two shifts of one associate, in minutes. Published for the scheduler that will enforce it; no component enforces it yet.
+        max_weekly_minutes:
+          type: integer
+          minimum: 60
+          maximum: 10080
+          description: The most minutes one associate works in a week. Never below `max_shift_minutes`. Published for the scheduler that will enforce it; no component enforces it yet.
+        max_consecutive_days:
+          type: integer
+          minimum: 1
+          maximum: 31
+          description: The most days in a row one associate works. Published for the scheduler that will enforce it; no component enforces it yet.
+        publish_notice_days:
+          type: integer
+          minimum: 0
+          maximum: 60
+          description: How many days ahead a schedule must be published. Published for the scheduler that will enforce it; no component enforces it yet.
+        version:
+          type: integer
+          minimum: 1
+          description: The version of the policy after the command. 1 is the first definition; each effective change adds one, so a consumer sees every version in order and keeps the highest.
+        occurred_at:
+          type: string
+          format: date-time
+          description: "When the command was received (UTC), never earlier than the occurred_at of the previous version of the site (a clock behind it is raised to it); equal to the CloudEvents time. Order by version, not by this instant."
     ShiftScheduledEvent:
       type: object
       description: The CloudEvents 1.0 envelope of ShiftScheduled.
@@ -605,6 +721,49 @@ components:
           const: urn:warehouse:workforce-scheduling:events:QualificationRevoked:v1
         data:
           $ref: '#/components/schemas/QualificationRevokedData'
+    WorkRulePolicyChangedEvent:
+      type: object
+      description: The CloudEvents 1.0 envelope of WorkRulePolicyChanged.
+      required:
+      - specversion
+      - id
+      - source
+      - type
+      - subject
+      - time
+      - datacontenttype
+      - dataschema
+      - data
+      properties:
+        specversion:
+          type: string
+          const: '1.0'
+        id:
+          type: string
+          minLength: 1
+          description: 'CloudEvents id (UUID version 4), minted once for the occurrence and stored with the outbox row: a relay retry republishes the same id. Consumers dedupe on it.'
+        source:
+          type: string
+          const: /warehouse/workforce-scheduling
+        type:
+          type: string
+          const: com.warehouse.wms.workforce-scheduling.work-rule-policy.WorkRulePolicyChanged
+        subject:
+          type: string
+          minLength: 1
+          description: The site code; also the Kafka message key.
+        time:
+          type: string
+          format: date-time
+          description: When the domain event occurred (UTC).
+        datacontenttype:
+          type: string
+          const: application/json
+        dataschema:
+          type: string
+          const: urn:warehouse:workforce-scheduling:events:WorkRulePolicyChanged:v1
+        data:
+          $ref: '#/components/schemas/WorkRulePolicyChangedData'
     EventHeaders:
       type: object
       description: The Kafka headers every message carries. `content-type` marks the structured CloudEvents mode; `traceparent` and `tracestate` are the W3C trace context of the request that raised the event, captured when the event was written (not when the relay sent it).

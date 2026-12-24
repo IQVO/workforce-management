@@ -129,7 +129,11 @@ for this, so the gate reads a local copy.
    `develop` into `internal/adapters/inbound/kafka/testdata/workforce-scheduling.asyncapi.yaml` and registered in
    `contracts/pinned.json`. The consumer tests run on its own examples (granted, no-expiry, renewed, revoked) and
    check that the channel address, the two type constants and the required `data` fields equal the producer's.
-   `apis/asyncapi.yaml` declares the consumed channel and the two messages.
+   `apis/asyncapi.yaml` declares the consumed channel and the two messages. The pin was last refreshed from
+   workforce-scheduling's `develop` at `548ca9a`, when that service added its work-rule policy event
+   (`WorkRulePolicyChanged`, key = the site code) to the same topic. This consumer does not act on it: it is
+   committed past like the shift events, and a test per producer example and one over the whole channel (a new
+   message has to be consumed or named as ignored) keep that a decision, not an accident.
 
 ## The strangler window and the exit criteria of the 410
 
