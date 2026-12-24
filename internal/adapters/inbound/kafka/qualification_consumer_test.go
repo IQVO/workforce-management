@@ -291,6 +291,28 @@ func TestQualificationConsumer_IgnoresTheWorkRulePolicyEvent(t *testing.T) {
 	}
 }
 
+// The producer's own roster examples (a publication, an assignment, a late
+// assignment, a removal), on the shared topic: committed past, nothing saved,
+// nothing dead-lettered, no outcome counted.
+func TestQualificationConsumer_IgnoresTheRosterEvents(t *testing.T) {
+	s := loadPinnedScheduling(t)
+	h := newQualificationHarness(t)
+	n := 0
+	for _, msg := range []string{"SchedulePublished", "AssociateScheduled", "AssociateUnscheduled"} {
+		examples := s.Components.Messages[msg].Examples
+		if len(examples) == 0 {
+			t.Fatalf("the pinned spec carries no %s example", msg)
+		}
+		for _, ex := range examples {
+			n++
+			h.handle(t, s.example(t, msg, ex.Name))
+		}
+	}
+	if h.copy.saves != 0 || len(h.reader.committed) != n || len(h.dlq.written) != 0 || len(h.observer.outcomes) != 0 {
+		t.Fatalf("saves %d, committed %d of %d, dead-lettered %d, outcomes %v; want 0, all, 0, none", h.copy.saves, len(h.reader.committed), n, len(h.dlq.written), h.observer.outcomes)
+	}
+}
+
 // Redelivery after the offset was lost: the claim makes it a no-op.
 func TestQualificationConsumer_RedeliveryIsANoOp(t *testing.T) {
 	g, _, _, _ := qualificationGoldens(t)

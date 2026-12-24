@@ -130,10 +130,12 @@ for this, so the gate reads a local copy.
    `contracts/pinned.json`. The consumer tests run on its own examples (granted, no-expiry, renewed, revoked) and
    check that the channel address, the two type constants and the required `data` fields equal the producer's.
    `apis/asyncapi.yaml` declares the consumed channel and the two messages. The pin was last refreshed from
-   workforce-scheduling's `develop` at `548ca9a`, when that service added its work-rule policy event
-   (`WorkRulePolicyChanged`, key = the site code) to the same topic. This consumer does not act on it: it is
-   committed past like the shift events, and a test per producer example and one over the whole channel (a new
-   message has to be consumed or named as ignored) keep that a decision, not an accident.
+   workforce-scheduling's `develop` at `10cd2a8`, when that service added the roster of a work schedule
+   (`SchedulePublished`, `AssociateScheduled`, `AssociateUnscheduled`, keyed by the schedule or the assignment) to
+   the same topic, after `548ca9a` added its work-rule policy event (`WorkRulePolicyChanged`, key = the site code).
+   This consumer acts on none of them: they are committed past like the shift events, and a test per producer
+   example (the decoder and the consumer, for the work-rule policy and for the roster events) and one over the
+   whole channel (a new message has to be consumed or named as ignored) keep that a decision, not an accident.
 
 ## The strangler window and the exit criteria of the 410
 
