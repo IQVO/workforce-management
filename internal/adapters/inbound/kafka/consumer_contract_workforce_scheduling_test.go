@@ -8,10 +8,11 @@ package kafka
 // (testdata/workforce-scheduling.asyncapi.yaml, registered in
 // contracts/pinned.json; the pinned-contracts CI job fails when the copy drifts
 // from IQVO/workforce-scheduling@develop). Provenance: copied verbatim from
-// IQVO/workforce-scheduling develop at df1389d. Since the previous pin the producer
-// added the optional initiated_by attribution to SchedulePublished (the example
-// published-by-agent carries it); the roster, work-rule policy and coverage events
-// on the same topic are not acted on here and are ignored like the shift events.
+// IQVO/workforce-scheduling develop at b8cfa4e. Since the previous pin the producer
+// added the adherence event ScheduleAdherenceMissed (examples no-show and late) to
+// the same topic, and now documents the attendance events it consumes; the roster,
+// work-rule policy, coverage and adherence events on the topic are not acted on
+// here and are ignored like the shift events.
 // The producer's file is AsyncAPI 3.0:
 // channel messages and operations, examples under components.messages.
 //
@@ -193,13 +194,13 @@ func TestQualificationConsumerIgnoresTheProducersWorkRulePolicyEvent(t *testing.
 	}
 }
 
-// The roster events (a published work schedule and its amendments) and the
-// coverage event (its ADR 0014) share the
+// The roster events (a published work schedule and its amendments), the
+// coverage event (its ADR 0014) and the adherence event share the
 // topic too. Qualifications do not depend on them, so every example decodes to
 // "not ours".
 func TestQualificationConsumerIgnoresTheProducersRosterEvents(t *testing.T) {
 	s := loadPinnedScheduling(t)
-	for _, msg := range []string{"SchedulePublished", "AssociateScheduled", "AssociateUnscheduled", "CoverageGapDetected"} {
+	for _, msg := range []string{"SchedulePublished", "AssociateScheduled", "AssociateUnscheduled", "CoverageGapDetected", "ScheduleAdherenceMissed"} {
 		examples := s.Components.Messages[msg].Examples
 		if len(examples) == 0 {
 			t.Fatalf("the pinned spec carries no %s example", msg)
@@ -239,7 +240,7 @@ func TestEveryMessageOfThePinnedChannelIsConsumedOrDeliberatelyIgnored(t *testin
 	s := loadPinnedScheduling(t)
 	consumed := []string{"QualificationGranted", "QualificationRevoked"}
 	ignored := []string{"ShiftScheduled", "ShiftCancelled", "WorkRulePolicyChanged",
-		"SchedulePublished", "AssociateScheduled", "AssociateUnscheduled", "CoverageGapDetected"}
+		"SchedulePublished", "AssociateScheduled", "AssociateUnscheduled", "CoverageGapDetected", "ScheduleAdherenceMissed"}
 	for name := range s.Channels["workforceSchedulingEvents"].Messages {
 		if !slices.Contains(consumed, name) && !slices.Contains(ignored, name) {
 			t.Errorf("the pinned channel carries %s: decide whether this consumer acts on it or add it to the ignored list with its own test", name)
