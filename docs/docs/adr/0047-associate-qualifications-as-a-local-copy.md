@@ -130,9 +130,11 @@ for this, so the gate reads a local copy.
    `contracts/pinned.json`. The consumer tests run on its own examples (granted, no-expiry, renewed, revoked) and
    check that the channel address, the two type constants and the required `data` fields equal the producer's.
    `apis/asyncapi.yaml` declares the consumed channel and the two messages. The pin was last refreshed from
-   workforce-scheduling's `develop` at `df1389d`, when `1860642` added the optional `initiated_by` attribution
-   (`agent`, `via`) to `SchedulePublished`, present only when an agent published through MCP, with the example
-   `published-by-agent`. Before it the pin followed `10cd2a8`, which added the roster of a work schedule
+   workforce-scheduling's `develop` at `b8cfa4e`, when it added the adherence event `ScheduleAdherenceMissed` (key
+   `<site>/<scheduled_shift_id>/<associate_id>`, examples `no-show` and `late`) to the same topic and documented the
+   attendance events it consumes from this service. Before it the pin followed `df1389d`, when `1860642` added the
+   optional `initiated_by` attribution (`agent`, `via`) to `SchedulePublished`, present only when an agent published
+   through MCP, with the example `published-by-agent`, and before that `10cd2a8`, which added the roster of a work schedule
    (`SchedulePublished`, `AssociateScheduled`, `AssociateUnscheduled`, keyed by the schedule or the assignment) to
    the same topic, after `548ca9a` added its work-rule policy event (`WorkRulePolicyChanged`, key = the site code),
    and the coverage event `CoverageGapDetected` (key `<site>/<scheduled_shift_id>/<path_id>`) the pin already holds.
