@@ -79,5 +79,9 @@ func NewPoolWithLimits(ctx context.Context, databaseURL string, maxConns int32, 
 		pool.Close()
 		return nil, fmt.Errorf("postgres: ping: %w", err)
 	}
+	if err := otelpgx.RecordStats(pool); err != nil {
+		pool.Close()
+		return nil, fmt.Errorf("postgres: pool stats: %w", err)
+	}
 	return pool, nil
 }

@@ -1,4 +1,6 @@
-package http
+// Package httpobs is the HTTP observability chain shared by every HTTP
+// composition root (REST, reports, MCP, A2A).
+package httpobs
 
 import (
 	"context"
@@ -16,7 +18,7 @@ import (
 const statusKey = "status"
 
 // sanitizeForLog strips CR/LF from an attacker-controlled value (here,
-// the raw request path) before it is written to a log line. Without this,
+// the method and request id) before it is written to a log line. Without this,
 // a crafted path segment containing an encoded newline could forge a fake
 // log entry that appears to be a separate, legitimate line (CWE-117 log
 // injection) once the log record reaches a downstream viewer/aggregator
@@ -26,7 +28,7 @@ func sanitizeForLog(s string) string {
 }
 
 // RequestLogger returns chi middleware that logs each request's method,
-// route, status, duration, and response size via logger. Requests that
+// route pattern (never the raw path, which carries associate ids), status, duration, and response size via logger. Requests that
 // result in a 5xx status are logged at Error; everything else at Info.
 //
 // It logs with the request context (InfoContext/ErrorContext), so when the
@@ -46,7 +48,6 @@ func RequestLogger(logger *slog.Logger) func(http.Handler) http.Handler {
 			ctx := r.Context()
 			attrs := []any{
 				"method", sanitizeForLog(r.Method),
-				"path", sanitizeForLog(r.URL.Path),
 				"route", routePattern(ctx),
 				statusKey, ww.Status(),
 				"duration_ms", duration.Milliseconds(),
@@ -63,9 +64,7 @@ func RequestLogger(logger *slog.Logger) func(http.Handler) http.Handler {
 }
 
 // routePattern returns the matched chi route pattern (e.g.
-// /associates/{id}/assignments), or "" for an unmatched request. Logging the
-// pattern alongside the raw path gives log aggregation the same
-// low-cardinality grouping key the trace spans use.
+// /associates/{id}/assignments), or "" for an unmatched request.
 func routePattern(ctx context.Context) string {
 	if rctx := chi.RouteContext(ctx); rctx != nil {
 		return rctx.RoutePattern()

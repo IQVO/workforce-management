@@ -111,7 +111,7 @@ func TestQualificationObserverCaseMismatchCountsAndWarns(t *testing.T) {
 		t.Fatalf("the mismatch counter must not carry an associate or a name: %v", sum.DataPoints[0].Attributes)
 	}
 	out := logs.String()
-	for _, want := range []string{"level=WARN", "associate_id=EMP-1042", "required=pick", "Pick"} {
+	for _, want := range []string{"level=WARN", "required=pick", "Pick"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("log %q does not contain %q", out, want)
 		}
@@ -170,7 +170,7 @@ func TestQualificationObserverLogsNamesWithoutControlCharacters(t *testing.T) {
 			t.Errorf("the log carries %q: %q", bad, out)
 		}
 	}
-	for _, want := range []string{"associate_id=EMP-1", "required=pi[31mck", "Pick", "PICK"} {
+	for _, want := range []string{"required=pi[31mck", "Pick", "PICK"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("log %q does not contain %q", out, want)
 		}
@@ -189,7 +189,7 @@ func TestSanitizeLogDropsEveryControlRuneAndKeepsText(t *testing.T) {
 }
 
 // A copy that cannot be read while the legacy list decides is counted and logged
-// at WARN, with the associate and the error.
+// at WARN, with the error and without the associate.
 func TestQualificationObserverCopyReadFailedCountsAndWarns(t *testing.T) {
 	o, reader, logs := newObserverUnderTest(t)
 	o.CopyReadFailed(context.Background(), "EMP-1042", errors.New("connection refused"))
@@ -203,7 +203,7 @@ func TestQualificationObserverCopyReadFailedCountsAndWarns(t *testing.T) {
 		t.Fatalf("counter = %+v, want one monotonic point at 2 with no attribute", sum)
 	}
 	out := logs.String()
-	for _, want := range []string{"level=WARN", "associate_id=EMP-1042", "connection refused", "timeoutinjected line"} {
+	for _, want := range []string{"level=WARN", "connection refused", "timeoutinjected line"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("log %q does not contain %q", out, want)
 		}

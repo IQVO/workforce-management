@@ -8,15 +8,14 @@ import (
 	"strings"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/go-chi/chi/v5/middleware"
 	"github.com/go-chi/cors"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/riandyrn/otelchi"
-	otelchimetric "github.com/riandyrn/otelchi/metric"
 
 	"github.com/claudioed/workforce-management/internal/application/ports"
 	"github.com/claudioed/workforce-management/internal/application/usecases"
 	"github.com/claudioed/workforce-management/internal/domain/shared"
+
+	"github.com/claudioed/workforce-management/internal/adapters/httpobs"
 )
 
 // DefaultServiceName is the OTel service name this adapter reports when the
@@ -109,28 +108,8 @@ func NewRouter(h *Handler, logger *slog.Logger, serviceName string, opts ...Rout
 		opt(&o)
 	}
 	r := chi.NewRouter()
-	r.Use(middleware.RequestID)
-	// WithChiRoutes makes span names the route pattern
-	// (POST /associates/{id}/assignments) rather than the raw path, keeping
-	// span-name cardinality bounded by the route table.
-	// Probe endpoints (/healthz) fire every few seconds per pod; excluding them
-	// from otelchi spans and the otelchimetric RED histogram keeps dashboards and
-	// traces free of health-check noise.
-	r.Use(otelchi.Middleware(serviceName, otelchi.WithChiRoutes(r),
-		otelchi.WithFilter(func(r *http.Request) bool { return r.URL.Path != healthzPath })))
-	requestDuration := otelchimetric.NewServerRequestDuration(otelchimetric.NewBaseConfig(serviceName))
-	r.Use(func(next http.Handler) http.Handler {
-		instrumented := requestDuration(next)
-		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-			if req.URL.Path == healthzPath {
-				next.ServeHTTP(w, req)
-				return
-			}
-			instrumented.ServeHTTP(w, req)
-		})
-	})
-	r.Use(RequestLogger(logger))
-	r.Use(middleware.Recoverer)
+	// Shared chain (internal/adapters/httpobs): probes excluded, no raw paths.
+	httpobs.UseObservability(r, r, serviceName, logger)
 	r.Use(corsMiddleware())
 
 	r.Get(healthzPath, h.healthz)

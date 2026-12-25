@@ -5,9 +5,6 @@ import (
 	"fmt"
 
 	segmentio "github.com/segmentio/kafka-go"
-	"go.opentelemetry.io/otel"
-	"go.opentelemetry.io/otel/codes"
-	semconv "go.opentelemetry.io/otel/semconv/v1.43.0"
 	"go.opentelemetry.io/otel/trace"
 )
 
@@ -41,37 +38,27 @@ func NewRelaySinkWithWriter(writer Writer) *RelaySink {
 }
 
 // Send writes msgs in one WriteMessages call, each addressed to its own
-// Encoded.Topic. Headers persisted with the outbox row (the W3C trace
-// context captured when the event was raised) are forwarded untouched, so
-// the consumer's span still parents onto the originating request's trace
-// rather than onto the relay's.
+// Encoded.Topic and each inside its own producer span, parented on the trace
+// context persisted with its outbox row (not on the relay's).
 func (s *RelaySink) Send(ctx context.Context, msgs ...Encoded) error {
 	if len(msgs) == 0 {
 		return nil
 	}
-	ctx, span := otel.Tracer(tracerName).Start(ctx, "kafka.publish outbox",
-		trace.WithSpanKind(trace.SpanKindProducer),
-		trace.WithAttributes(
-			semconv.MessagingSystemKafka,
-			semconv.MessagingOperationName("publish"),
-			semconv.MessagingBatchMessageCount(len(msgs)),
-		),
-	)
-	defer span.End()
-
-	out := make([]segmentio.Message, len(msgs))
 	for i, m := range msgs {
 		if m.Topic == "" {
-			err := fmt.Errorf("kafka relay sink: message %d (%s) has no topic", i, m.EventType)
-			span.RecordError(err)
-			span.SetStatus(codes.Error, err.Error())
-			return err
+			return fmt.Errorf("kafka relay sink: message %d (%s) has no topic", i, m.EventType)
 		}
-		out[i] = m.message(true)
 	}
-	if err := s.writer.WriteMessages(ctx, out...); err != nil {
-		span.RecordError(err)
-		span.SetStatus(codes.Error, err.Error())
+
+	out := make([]segmentio.Message, len(msgs))
+	spans := make([]trace.Span, len(msgs))
+	for i, m := range msgs {
+		out[i] = m.message(true)
+		spans[i] = startProducerSpan(ctx, m.Topic, &out[i])
+	}
+	err := s.writer.WriteMessages(ctx, out...)
+	endProducerSpans(spans, err)
+	if err != nil {
 		return fmt.Errorf("kafka relay sink: write %d message(s): %w", len(out), err)
 	}
 	return nil
