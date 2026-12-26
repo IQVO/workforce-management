@@ -234,13 +234,29 @@ func TestQualificationConsumerIgnoresASchedulePublishedMadeByAnAgent(t *testing.
 	}
 }
 
+// Acting on an approved time off is a later feature (producer ADR 0018); until
+// then it is skipped without error.
+func TestQualificationConsumerIgnoresAnApprovedTimeOff(t *testing.T) {
+	spec := loadPinnedScheduling(t)
+	examples := spec.Components.Messages["TimeOffApproved"].Examples
+	if len(examples) == 0 {
+		t.Fatal("the pinned spec carries no TimeOffApproved example")
+	}
+	for _, ex := range examples {
+		m, err := decodeQualification(spec.example(t, "TimeOffApproved", ex.Name))
+		if err != nil || m.relevant {
+			t.Errorf("%s: decode = %+v, %v; want ignored without error", ex.Name, m, err)
+		}
+	}
+}
+
 // A message the producer adds to the channel has to be decided on: either this
 // consumer acts on it, or it is named here as ignored, deliberately.
 func TestEveryMessageOfThePinnedChannelIsConsumedOrDeliberatelyIgnored(t *testing.T) {
 	s := loadPinnedScheduling(t)
 	consumed := []string{"QualificationGranted", "QualificationRevoked"}
 	ignored := []string{"ShiftScheduled", "ShiftCancelled", "WorkRulePolicyChanged",
-		"SchedulePublished", "AssociateScheduled", "AssociateUnscheduled", "CoverageGapDetected", "ScheduleAdherenceMissed"}
+		"SchedulePublished", "AssociateScheduled", "AssociateUnscheduled", "CoverageGapDetected", "ScheduleAdherenceMissed", "TimeOffApproved"}
 	for name := range s.Channels["workforceSchedulingEvents"].Messages {
 		if !slices.Contains(consumed, name) && !slices.Contains(ignored, name) {
 			t.Errorf("the pinned channel carries %s: decide whether this consumer acts on it or add it to the ignored list with its own test", name)
