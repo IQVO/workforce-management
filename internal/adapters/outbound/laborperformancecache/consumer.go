@@ -92,7 +92,10 @@ import (
 	kafkago "github.com/segmentio/kafka-go"
 
 	"github.com/claudioed/workforce-management/internal/adapters/kafka/cloudevents"
+	"github.com/claudioed/workforce-management/internal/adapters/kafka/consumespan"
 	"github.com/claudioed/workforce-management/internal/application/ports"
+
+	"github.com/claudioed/workforce-management/internal/adapters/decodeerr"
 )
 
 // Topic is labor-performance's integration topic — this service has no
@@ -345,11 +348,13 @@ func (c *Consumer) Run(ctx context.Context) error {
 			}
 			return err
 		}
-		if err := c.handle(msg); errors.Is(err, cloudevents.ErrNotCloudEvent) {
-			c.Logger.WarnContext(ctx, "labor-performance cache: skipping message that is not a valid CloudEvents 1.0 event",
+		spanCtx, err := consumespan.Process(ctx, "github.com/claudioed/workforce-management/internal/adapters/outbound/laborperformancecache", msg, c.Ready(),
+			func(context.Context) error { return c.handle(msg) })
+		if errors.Is(err, cloudevents.ErrNotCloudEvent) {
+			c.Logger.WarnContext(spanCtx, "labor-performance cache: skipping message that is not a valid CloudEvents 1.0 event",
 				"topic", msg.Topic, "offset", msg.Offset, "partition", msg.Partition, "error", sanitizeErr(err))
 		} else if err != nil {
-			c.Logger.ErrorContext(ctx, "labor-performance cache message handling failed",
+			c.Logger.ErrorContext(spanCtx, "labor-performance cache message handling failed",
 				"topic", msg.Topic, "offset", msg.Offset, "partition", msg.Partition, "error", sanitizeErr(err))
 		}
 		c.checkReady(msg)
@@ -392,7 +397,7 @@ func (c *Consumer) handle(msg kafkago.Message) error {
 	case cloudevents.TypeTaskPerformanceRecorded:
 		var data taskPerformanceData
 		if err := e.DataAs(&data); err != nil {
-			return fmt.Errorf("laborperformancecache: decode %s data: %w", e.Type(), err)
+			return fmt.Errorf("laborperformancecache: decode %s data: %w", e.Type(), decodeerr.Data(e, &taskPerformanceData{}))
 		}
 		if !c.markSeen(e.Source(), e.ID()) {
 			return nil

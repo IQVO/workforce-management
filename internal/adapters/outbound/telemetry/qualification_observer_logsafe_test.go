@@ -124,14 +124,16 @@ func TestCaseMismatchLogsOnlyBoundedControlFreeValues(t *testing.T) {
 			if got["held"][1] != "Pick" {
 				t.Errorf("a clean held name changed: %q", got["held"][1])
 			}
-			if got["associate_id"][0] != "EMP-1042" {
-				t.Errorf("a clean associate id changed: %q", got["associate_id"][0])
+			if len(got["associate_id"]) != 0 {
+				t.Errorf("the associate id reaches the logger: %q", got["associate_id"])
 			}
 		})
 		t.Run(c.label+" as associate id", func(t *testing.T) {
 			o, h := observerWithCapture(t)
 			o.CaseMismatch(context.Background(), shared.AssociateId(c.value), "pick", []string{"Pick"})
-			assertOneLineAndBounded(t, "associate_id", h.strings(t)["associate_id"], c.kept)
+			if got := h.strings(t)["associate_id"]; len(got) != 0 {
+				t.Errorf("the associate id reaches the logger: %q", got)
+			}
 		})
 	}
 }
@@ -142,7 +144,9 @@ func TestCopyReadFailedLogsOnlyBoundedControlFreeValues(t *testing.T) {
 			o, h := observerWithCapture(t)
 			o.CopyReadFailed(context.Background(), shared.AssociateId(c.value), errors.New("connection refused"))
 			got := h.strings(t)
-			assertOneLineAndBounded(t, "associate_id", got["associate_id"], c.kept)
+			if len(got["associate_id"]) != 0 {
+				t.Errorf("the associate id reaches the logger: %q", got["associate_id"])
+			}
 			if got["error"][0] != "connection refused" {
 				t.Errorf("a clean error changed: %q", got["error"][0])
 			}

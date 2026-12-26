@@ -16,6 +16,8 @@ import (
 	"github.com/claudioed/workforce-management/internal/application/ports"
 	"github.com/claudioed/workforce-management/internal/application/usecases"
 	"github.com/claudioed/workforce-management/internal/domain/qualification"
+
+	"github.com/claudioed/workforce-management/internal/adapters/decodeerr"
 )
 
 // QualificationTopic is workforce-scheduling's integration topic (its ADR 0009).
@@ -212,7 +214,7 @@ func (c *QualificationConsumer) handleFetched(ctx context.Context, msg segmentio
 	}
 	c.observeHandled(ctx, outcome)
 	c.logger.DebugContext(ctx, "qualification: message handled", "event_id", sanitizeLog(m.id), "outcome", outcome,
-		"associate_id", sanitizeLog(string(m.rec.Key.AssociateId)), "version", m.rec.Version, "revoked", m.rec.Revoked)
+		"version", m.rec.Version, "revoked", m.rec.Revoked)
 	return c.current().CommitMessages(ctx, msg)
 }
 
@@ -248,7 +250,7 @@ func (c *QualificationConsumer) recordWithRetry(ctx context.Context, m qualifica
 		return outcome, err
 	}, backoff.WithContext(policy, ctx), func(err error, wait time.Duration) {
 		c.logger.WarnContext(ctx, "qualification: applying the message failed, retrying; the offset stays uncommitted",
-			"event_id", sanitizeLog(m.id), "attempt", attempt, "retry_in", wait, "error", sanitizeErr(err))
+			"event_id", sanitizeLog(m.id), "attempt", attempt, "retry_in", wait, "error", sanitizeErr(decodeerr.Safe(err)))
 		if c.observer != nil {
 			c.observer.MessageHandled(ctx, usecases.OutcomeRetried)
 		}
@@ -265,11 +267,12 @@ func isPermanentApply(err error) bool {
 // deadLetterQualification records cause, writes the raw message (plus error
 // headers) to the dead-letter topic, counts it as poison and commits past it.
 func (c *QualificationConsumer) deadLetterQualification(ctx context.Context, span trace.Span, msg segmentio.Message, cause error) error {
+	cause = decodeerr.Safe(cause)
 	span.RecordError(cause)
 	span.SetStatus(codes.Error, cause.Error())
 	c.logger.ErrorContext(ctx, "qualification: sending message to the dead-letter topic",
 		"topic", msg.Topic, "dlq_topic", msg.Topic+QualificationDLQTopicSuffix, "offset", msg.Offset, "partition", msg.Partition, "error", sanitizeErr(cause))
-	if err := c.dlq.WriteMessages(ctx, segmentio.Message{Key: msg.Key, Value: msg.Value, Headers: dlqHeaders(msg, cause, c.now())}); err != nil {
+	if err := publishDeadLetter(ctx, msg.Topic+QualificationDLQTopicSuffix, segmentio.Message{Key: msg.Key, Value: msg.Value, Headers: dlqHeaders(msg, cause, c.now())}, c.dlq.WriteMessages); err != nil {
 		return fmt.Errorf("qualification: publish to dead-letter topic: %w", err)
 	}
 	if c.observer != nil {
@@ -295,17 +298,17 @@ func decodeQualification(raw []byte) (qualificationMessage, error) {
 	}
 	var d qualificationData
 	if err := e.DataAs(&d); err != nil {
-		return qualificationMessage{}, fmt.Errorf("%w: decode %s data: %w", qualification.ErrInvalidRecord, e.Type(), err)
+		return qualificationMessage{}, fmt.Errorf("%w: decode %s data: %w", qualification.ErrInvalidRecord, e.Type(), decodeerr.Data(e, &qualificationData{}))
 	}
 	eventName := "QualificationRevoked"
 	if granted {
 		eventName = "QualificationGranted"
 	}
 	if want := cloudevents.ForeignDataSchema(qualificationSchemaRepo, cloudevents.StreamEvents, eventName, qualificationSchemaVersion); e.DataSchema() != want {
-		return qualificationMessage{}, fmt.Errorf("%w: dataschema %q, want %q", qualification.ErrInvalidRecord, e.DataSchema(), want)
+		return qualificationMessage{}, fmt.Errorf("%w: unexpected dataschema, want %q", qualification.ErrInvalidRecord, want)
 	}
 	if e.Subject() != d.AssociateId {
-		return qualificationMessage{}, fmt.Errorf("%w: subject %q is not the associate id %q (the producer's ordering key)", qualification.ErrInvalidRecord, e.Subject(), d.AssociateId)
+		return qualificationMessage{}, fmt.Errorf("%w: the subject is not the associate id (the producer's ordering key)", qualification.ErrInvalidRecord)
 	}
 	var rec qualification.Record
 	if granted {
@@ -314,7 +317,7 @@ func decodeQualification(raw []byte) (qualificationMessage, error) {
 		rec, err = qualification.NewRevocation(d.AssociateId, d.Qualification, d.Version)
 	}
 	if err != nil {
-		return qualificationMessage{}, err
+		return qualificationMessage{}, decodeerr.Reason(err, "the qualification record breaks the contract")
 	}
 	return qualificationMessage{id: e.ID(), rec: rec, relevant: true}, nil
 }

@@ -36,7 +36,7 @@ Logs are emitted as single-line JSON to stdout via
 
 ```json
 {"time":"2026-08-23T12:00:00Z","level":"INFO","msg":"http server listening","addr":":8080"}
-{"time":"2026-08-23T12:00:01Z","level":"INFO","msg":"http request","method":"GET","path":"/healthz","route":"/healthz","status":200,"duration_ms":0,"bytes":16,"request_id":"abc123","trace_id":"60b0a70a6ebad03fb2e4b4d05246c4ba","span_id":"3c745e4adb43be47"}
+{"time":"2026-08-23T12:00:01Z","level":"INFO","msg":"http request","method":"GET","route":"/associates/{id}/assignments","status":200,"duration_ms":0,"bytes":16,"request_id":"abc123","trace_id":"60b0a70a6ebad03fb2e4b4d05246c4ba","span_id":"3c745e4adb43be47"}
 {"time":"2026-08-23T12:00:02Z","level":"INFO","msg":"domain event published","event_name":"AssociateShiftStarted","occurred_at":"2026-08-23T12:00:02Z"}
 ```
 
@@ -46,13 +46,10 @@ formatting step.
 
 ## What gets logged
 
-- **HTTP requests** — a chi middleware (`internal/adapters/inbound/http/logging.go`)
-  logs method, raw `path`, the matched `route` pattern, status,
-  `duration_ms`, response `bytes`, and the chi `request_id` for every
-  request. Responses with a `5xx` status are logged at `Error`; everything
-  else at `Info`. Logging both `path` and `route` gives log aggregation the
-  same low-cardinality grouping key the trace spans use, without losing the
-  concrete URL.
+- **HTTP requests** (`internal/adapters/httpobs/logging.go`):
+  logs method, the matched `route` pattern (never the raw path, which carries
+  associate ids), status, duration, size and request id; 5xx at `Error`,
+  everything else at `Info`. Probes are not logged.
 - **Domain events** — `events.LogPublisher` is a test double only (ADR-0038:
   no `cmd/**` binary selects it); production events go through the outbox to
   Kafka. A `nil` `*slog.Logger` disables event

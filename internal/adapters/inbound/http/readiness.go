@@ -135,3 +135,12 @@ func (h *Handler) handleReadyz(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]string{statusKey: "ready"})
 }
+
+// statusKey labels the status in readiness/health JSON bodies.
+const statusKey = "status"
+
+// sanitizeForLog strips CR/LF from a value before it is written to a log line
+// (CWE-117).
+func sanitizeForLog(s string) string {
+	return strings.NewReplacer("\n", "", "\r", "").Replace(s)
+}

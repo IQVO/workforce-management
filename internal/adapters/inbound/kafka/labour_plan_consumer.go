@@ -19,6 +19,8 @@ import (
 	"github.com/claudioed/workforce-management/internal/application/usecases"
 	"github.com/claudioed/workforce-management/internal/domain/labourplan"
 	"github.com/claudioed/workforce-management/internal/domain/shared"
+
+	"github.com/claudioed/workforce-management/internal/adapters/decodeerr"
 )
 
 // LabourPlanTopic is warehouse-planning's integration topic (its ADR 0023).
@@ -230,11 +232,12 @@ func (c *LabourPlanConsumer) recordWithRetry(ctx context.Context, m labourPlanMe
 // deadLetterLabourPlan records cause, writes the raw message (plus error
 // headers) to the dead-letter topic and commits past it.
 func (c *LabourPlanConsumer) deadLetterLabourPlan(ctx context.Context, span trace.Span, msg segmentio.Message, cause error) error {
+	cause = decodeerr.Safe(cause)
 	span.RecordError(cause)
 	span.SetStatus(codes.Error, cause.Error())
 	c.logger.ErrorContext(ctx, "labour plan: sending message to the dead-letter topic",
 		"topic", msg.Topic, "dlq_topic", msg.Topic+LabourPlanDLQTopicSuffix, "offset", msg.Offset, "partition", msg.Partition, "error", sanitizeErr(cause))
-	if err := c.dlq.WriteMessages(ctx, segmentio.Message{Key: msg.Key, Value: msg.Value, Headers: dlqHeaders(msg, cause, time.Now())}); err != nil {
+	if err := publishDeadLetter(ctx, msg.Topic+LabourPlanDLQTopicSuffix, segmentio.Message{Key: msg.Key, Value: msg.Value, Headers: dlqHeaders(msg, cause, time.Now())}, c.dlq.WriteMessages); err != nil {
 		return fmt.Errorf("labour plan: publish to dead-letter topic: %w", err)
 	}
 	return c.current().CommitMessages(ctx, msg)
@@ -253,7 +256,7 @@ func decodeLabourPlan(raw []byte) (labourPlanMessage, error) {
 	}
 	var d labourPlanCommittedData
 	if err := e.DataAs(&d); err != nil {
-		return labourPlanMessage{}, fmt.Errorf("%w: decode %s data: %w", labourplan.ErrInvalidRequirement, e.Type(), err)
+		return labourPlanMessage{}, fmt.Errorf("%w: decode %s data: %w", labourplan.ErrInvalidRequirement, e.Type(), decodeerr.Data(e, &labourPlanCommittedData{}))
 	}
 	if d.PlannedHeads == nil {
 		return labourPlanMessage{}, fmt.Errorf("%w: planned_heads is missing", labourplan.ErrInvalidRequirement)

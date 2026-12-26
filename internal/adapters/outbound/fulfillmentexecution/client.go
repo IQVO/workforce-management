@@ -25,6 +25,8 @@ import (
 
 	"github.com/claudioed/workforce-management/internal/application/ports"
 	"github.com/claudioed/workforce-management/internal/domain/shared"
+
+	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 )
 
 // DefaultTimeout bounds a single call to fulfillment-execution, so a slow
@@ -59,7 +61,7 @@ type Option func(*Client)
 // *http.Client with DefaultTimeout.
 func NewClient(baseURL string, doer HTTPDoer, opts ...Option) *Client {
 	if doer == nil {
-		doer = &http.Client{Timeout: DefaultTimeout}
+		doer = &http.Client{Timeout: DefaultTimeout, Transport: otelhttp.NewTransport(http.DefaultTransport)}
 	}
 	c := &Client{baseURL: strings.TrimRight(baseURL, "/"), doer: doer}
 	for _, opt := range opts {

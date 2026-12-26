@@ -9,12 +9,11 @@ import (
 	"context"
 	"crypto/rand"
 	"fmt"
+	"slices"
 
 	segmentio "github.com/segmentio/kafka-go"
 	"go.opentelemetry.io/otel"
-	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/propagation"
-	semconv "go.opentelemetry.io/otel/semconv/v1.43.0"
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/claudioed/workforce-management/internal/adapters/kafka/cloudevents"
@@ -238,36 +237,30 @@ func (p *Publisher) Publish(ctx context.Context, events ...shared.DomainEvent) e
 	return p.writeMessages(ctx, encoded)
 }
 
-// writeMessages wraps the broker write in a `kafka.publish <topic>` span (per
-// the OTel messaging semantic conventions) and injects that span's context
-// into every outgoing message's headers, superseding the headers Encode
-// captured (the publish span is a child of the same trace, so nothing is
-// lost for the consumer).
+// writeMessages writes encoded in one broker call, each message inside its own
+// `kafka.publish <topic>` producer span whose context replaces the headers
+// Encode captured.
 func (p *Publisher) writeMessages(ctx context.Context, encoded []Encoded) error {
-	ctx, span := otel.Tracer(tracerName).Start(ctx, "kafka.publish "+Topic,
-		trace.WithSpanKind(trace.SpanKindProducer),
-		trace.WithAttributes(
-			semconv.MessagingSystemKafka,
-			semconv.MessagingOperationName("publish"),
-			semconv.MessagingDestinationName(Topic),
-			semconv.MessagingBatchMessageCount(len(encoded)),
-		),
-	)
-	defer span.End()
-
-	propagator := otel.GetTextMapPropagator()
 	msgs := make([]segmentio.Message, len(encoded))
+	spans := make([]trace.Span, len(encoded))
 	for i, enc := range encoded {
 		msgs[i] = enc.message(false)
-		propagator.Inject(ctx, propagation.TextMapCarrier(headerCarrier{headers: &msgs[i].Headers}))
+		// Encode stored the caller's context; publish under the current one.
+		msgs[i].Headers = withoutTraceContext(msgs[i].Headers)
+		spans[i] = startProducerSpan(ctx, Topic, &msgs[i])
 	}
 
-	if err := p.writer.WriteMessages(ctx, msgs...); err != nil {
-		span.RecordError(err)
-		span.SetStatus(codes.Error, err.Error())
-		return err
-	}
-	return nil
+	err := p.writer.WriteMessages(ctx, msgs...)
+	endProducerSpans(spans, err)
+	return err
+}
+
+// withoutTraceContext copies headers minus the propagator's fields.
+func withoutTraceContext(headers []segmentio.Header) []segmentio.Header {
+	fields := otel.GetTextMapPropagator().Fields()
+	return slices.DeleteFunc(slices.Clone(headers), func(h segmentio.Header) bool {
+		return slices.Contains(fields, h.Key)
+	})
 }
 
 // shiftPlanKey builds the Kafka partition key for a ShiftPlan aggregate.
