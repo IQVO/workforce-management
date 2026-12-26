@@ -19,6 +19,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/claudioed/workforce-management/internal/adapters/decodeerr"
+
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	inboundkafka "github.com/claudioed/workforce-management/internal/adapters/inbound/kafka"
@@ -72,7 +74,7 @@ func loadConfig(getenv func(string) string) (config, error) {
 
 func main() {
 	if err := run(); err != nil {
-		slog.Error("workforce-projector exited with error", "error", err)
+		slog.Error("workforce-projector exited with error", "error", decodeerr.Describe(err))
 		os.Exit(1)
 	}
 }
@@ -86,14 +88,14 @@ func setupTelemetry(ctx context.Context, logger *slog.Logger) func() {
 	otlpEndpoint := getenv("OTEL_EXPORTER_OTLP_ENDPOINT", telemetry.DefaultOTLPEndpoint)
 	otelShutdown, err := telemetry.Setup(ctx, serviceName, serviceVersion(), otlpEndpoint)
 	if err != nil {
-		logger.Error("opentelemetry setup degraded", "error", err)
+		logger.Error("opentelemetry setup degraded", "error", decodeerr.Describe(err))
 	}
 	if otelShutdown != nil {
 		return func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
 			if err := otelShutdown(ctx); err != nil {
-				logger.Error("opentelemetry shutdown failed", "error", err)
+				logger.Error("opentelemetry shutdown failed", "error", decodeerr.Describe(err))
 			}
 		}
 	}
@@ -172,7 +174,7 @@ func run() error {
 	}
 	defer pool.Close()
 	if err := analyticsstore.RecordPoolStats(pool); err != nil {
-		logger.Error("analytics pgxpool metrics unavailable", "error", err)
+		logger.Error("analytics pgxpool metrics unavailable", "error", decodeerr.Describe(err))
 	}
 
 	consumer := newAnalyticsPipeline(pool, kafkaBrokers, cfg.group, logger)
@@ -183,7 +185,7 @@ func run() error {
 	go func() {
 		logger.Info("projector admin server listening", "addr", adminAddr)
 		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			logger.Error("projector admin server failed", "error", err)
+			logger.Error("projector admin server failed", "error", decodeerr.Describe(err))
 		}
 	}()
 
@@ -193,7 +195,7 @@ func run() error {
 	logger.Info("analytics consumer starting", "topic", outboundkafka.AnalyticsTopic, "group", cfg.group, "brokers", kafkaBrokers)
 	consumerErr := superviseConsumer(consumer.Run, stop)
 	if consumerErr != nil {
-		logger.Error("analytics consumer stopped; exiting so the pod restarts", "error", consumerErr)
+		logger.Error("analytics consumer stopped; exiting so the pod restarts", "error", decodeerr.Describe(consumerErr))
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

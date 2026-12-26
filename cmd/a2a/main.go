@@ -39,6 +39,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/claudioed/workforce-management/internal/adapters/decodeerr"
+
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	inbounda2a "github.com/claudioed/workforce-management/internal/adapters/inbound/a2a"
@@ -54,7 +56,7 @@ import (
 
 func main() {
 	if err := run(); err != nil {
-		slog.Error("a2a agent exited with error", "error", err)
+		slog.Error("a2a agent exited with error", "error", decodeerr.Describe(err))
 		os.Exit(1)
 	}
 }
@@ -69,14 +71,14 @@ func setupTelemetry(ctx context.Context, logger *slog.Logger) (string, func()) {
 	otlpEndpoint := envOrDefault("OTEL_EXPORTER_OTLP_ENDPOINT", telemetry.DefaultOTLPEndpoint)
 	shutdownTelemetry, err := telemetry.Setup(ctx, serviceName, serviceVersion(), otlpEndpoint)
 	if err != nil {
-		logger.Error("opentelemetry setup degraded", "error", err)
+		logger.Error("opentelemetry setup degraded", "error", decodeerr.Describe(err))
 	}
 	if shutdownTelemetry != nil {
 		return serviceName, func() {
 			shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
 			if err := shutdownTelemetry(shutdownCtx); err != nil {
-				logger.Warn("telemetry shutdown did not flush cleanly", "error", err)
+				logger.Warn("telemetry shutdown did not flush cleanly", "error", decodeerr.Describe(err))
 			}
 		}
 	}
@@ -224,7 +226,7 @@ func catalogueConfigFromEnv(brokers []string) composition.CatalogueConfig {
 func newLaborMetrics(logger *slog.Logger) ports.LaborMetrics {
 	laborMetrics, err := telemetry.NewLaborMetrics()
 	if err != nil {
-		logger.Warn("labor assignment metrics unavailable; A2A assignments will run without the workforce.labor_assignments counter", "error", err)
+		logger.Warn("labor assignment metrics unavailable; A2A assignments will run without the workforce.labor_assignments counter", "error", decodeerr.Describe(err))
 	}
 	return laborMetrics
 }
@@ -236,7 +238,7 @@ func newLaborMetrics(logger *slog.Logger) ports.LaborMetrics {
 func newQualificationObserver(logger *slog.Logger) ports.QualificationObserver {
 	observer, err := telemetry.NewQualificationObserver(logger)
 	if err != nil {
-		logger.Warn("qualification metrics unavailable; the gate will run without them", "error", err)
+		logger.Warn("qualification metrics unavailable; the gate will run without them", "error", decodeerr.Describe(err))
 		return nil
 	}
 	return observer
@@ -397,7 +399,7 @@ func envFloatOrDefault(key string, def float64) float64 {
 	}
 	f, err := strconv.ParseFloat(v, 64)
 	if err != nil {
-		slog.Error("invalid float env var", "key", key, "error", err)
+		slog.Error("invalid float env var", "key", key, "error", decodeerr.Describe(err))
 		os.Exit(1)
 	}
 	return f

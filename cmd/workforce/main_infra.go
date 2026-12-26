@@ -6,6 +6,8 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/claudioed/workforce-management/internal/adapters/decodeerr"
+
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	inbound "github.com/claudioed/workforce-management/internal/adapters/inbound/http"
@@ -21,7 +23,7 @@ func flushTelemetry(logger *slog.Logger, shutdown func(context.Context) error) {
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if err := shutdown(shutdownCtx); err != nil {
-		logger.Warn("telemetry shutdown did not flush cleanly", "error", err)
+		logger.Warn("telemetry shutdown did not flush cleanly", "error", decodeerr.Describe(err))
 	}
 }
 

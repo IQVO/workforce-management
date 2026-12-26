@@ -16,6 +16,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/claudioed/workforce-management/internal/adapters/decodeerr"
+
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	inboundhttp "github.com/claudioed/workforce-management/internal/adapters/inbound/http"
@@ -29,7 +31,7 @@ var errMissingAnalyticsURL = errors.New("ANALYTICS_DATABASE_URL is required")
 
 func main() {
 	if err := run(); err != nil {
-		slog.Error("workforce-reports exited with error", "error", err)
+		slog.Error("workforce-reports exited with error", "error", decodeerr.Describe(err))
 		os.Exit(1)
 	}
 }
@@ -43,14 +45,14 @@ func run() error {
 	otlpEndpoint := getenv("OTEL_EXPORTER_OTLP_ENDPOINT", telemetry.DefaultOTLPEndpoint)
 	otelShutdown, err := telemetry.Setup(rootCtx, serviceName, serviceVersion(), otlpEndpoint)
 	if err != nil {
-		logger.Error("opentelemetry setup degraded", "error", err)
+		logger.Error("opentelemetry setup degraded", "error", decodeerr.Describe(err))
 	}
 	if otelShutdown != nil {
 		defer func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
 			if err := otelShutdown(ctx); err != nil {
-				logger.Error("opentelemetry shutdown failed", "error", err)
+				logger.Error("opentelemetry shutdown failed", "error", decodeerr.Describe(err))
 			}
 		}()
 	} else {
@@ -81,7 +83,7 @@ func run() error {
 	}
 	defer pool.Close()
 	if err := analyticsstore.RecordPoolStats(pool); err != nil {
-		logger.Error("analytics pgxpool metrics unavailable", "error", err)
+		logger.Error("analytics pgxpool metrics unavailable", "error", decodeerr.Describe(err))
 	}
 
 	handlers := &inboundhttp.ReportsHandlers{Store: analyticsstore.NewPostgresReport(pool)}
@@ -92,7 +94,7 @@ func run() error {
 	go func() {
 		logger.Info("reports server listening", "addr", httpAddr)
 		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			logger.Error("reports server failed", "error", err)
+			logger.Error("reports server failed", "error", decodeerr.Describe(err))
 		}
 	}()
 

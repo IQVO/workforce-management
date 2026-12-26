@@ -7,6 +7,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
+	"strconv"
+	"strings"
 	"time"
 
 	ce "github.com/cloudevents/sdk-go/v2/event"
@@ -22,7 +25,7 @@ func Describe(err error) string {
 	if s, ok := describeKnown(err); ok {
 		return s
 	}
-	return err.Error()
+	return redact(err)
 }
 
 func describeKnown(err error) (string, bool) {
@@ -84,4 +87,24 @@ func Data(e ce.Event, dst any) error {
 		return errors.New(s)
 	}
 	return errors.New("data could not be decoded")
+}
+
+// redact rewrites the value-quoting causes whose wrapping context is worth
+// keeping: number parsing and a request URL's query and userinfo.
+func redact(err error) string {
+	msg := err.Error()
+	var numErr *strconv.NumError
+	if errors.As(err, &numErr) {
+		msg = strings.ReplaceAll(msg, numErr.Error(), "invalid number: "+numErr.Err.Error())
+	}
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		bare := "redacted"
+		if u, parseErr := url.Parse(urlErr.URL); parseErr == nil {
+			u.RawQuery, u.Fragment, u.User = "", "", nil
+			bare = u.String()
+		}
+		msg = strings.ReplaceAll(msg, strconv.Quote(urlErr.URL), strconv.Quote(bare))
+	}
+	return msg
 }

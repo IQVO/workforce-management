@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"log/slog"
 
+	"github.com/claudioed/workforce-management/internal/adapters/decodeerr"
+
 	"github.com/claudioed/workforce-management/internal/adapters/outbound/bootretry"
 	"github.com/claudioed/workforce-management/internal/adapters/outbound/fulfillmentexecution"
 	"github.com/claudioed/workforce-management/internal/adapters/outbound/laborperformance"
@@ -24,7 +26,7 @@ import (
 func newBreakerMetrics(logger *slog.Logger) resilience.StateRecorder {
 	circuitBreakerMetrics, err := telemetry.NewCircuitBreakerMetrics()
 	if err != nil {
-		logger.Warn("circuit breaker metrics unavailable; breakers will run without the circuit_breaker.state gauge", "error", err)
+		logger.Warn("circuit breaker metrics unavailable; breakers will run without the circuit_breaker.state gauge", "error", decodeerr.Describe(err))
 	}
 	return circuitBreakerMetrics
 }
@@ -35,7 +37,7 @@ func newBreakerMetrics(logger *slog.Logger) resilience.StateRecorder {
 func newLaborMetrics(logger *slog.Logger) ports.LaborMetrics {
 	laborMetrics, err := telemetry.NewLaborMetrics()
 	if err != nil {
-		logger.Warn("labor assignment metrics unavailable; assignments will run without the workforce.labor_assignments counter", "error", err)
+		logger.Warn("labor assignment metrics unavailable; assignments will run without the workforce.labor_assignments counter", "error", decodeerr.Describe(err))
 	}
 	return laborMetrics
 }
@@ -47,7 +49,7 @@ func newLaborMetrics(logger *slog.Logger) ports.LaborMetrics {
 func newQualificationObserver(logger *slog.Logger) ports.QualificationObserver {
 	observer, err := telemetry.NewQualificationObserver(logger)
 	if err != nil {
-		logger.Warn("qualification metrics unavailable; the gate and the consumer will run without them", "error", err)
+		logger.Warn("qualification metrics unavailable; the gate and the consumer will run without them", "error", decodeerr.Describe(err))
 		return nil
 	}
 	return observer
