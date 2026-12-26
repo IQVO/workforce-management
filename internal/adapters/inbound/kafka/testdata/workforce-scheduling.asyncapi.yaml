@@ -23,6 +23,8 @@ info:
     description: Events raised by the coverage read model, the labour a plan requires against the published roster.
   - name: adherence
     description: Events raised by the adherence read model, whether the associates of a published roster came to work as scheduled.
+  - name: timeoff
+    description: Events raised by the TimeOffRequest aggregate, the span of time an associate is away.
   description: |-
     Event catalog for the **workforce-scheduling** bounded context (WMS subdomain): the dated shift calendar of every site, the qualifications of every associate, the work rules of every site and the roster of every site (ADR 0001, ADR 0005, ADR 0009, ADR 0010, ADR 0011, ADR 0012, ADR 0013).
 
@@ -53,6 +55,10 @@ info:
     **What a consumer of the coverage event must do.** The same delivery rules hold. (1) **Dedupe by the CloudEvents `id`.** (2) **Keep the highest `version` per (`scheduled_shift_id`, `path_id`)**: apply an event only when its `version` is higher than the one held for that pair, never by receive order; the `site` is part of the key of the message, not of the pair. (3) **`gap_heads` 0 is an event, not silence**: it says the gap closed, and a pair that never had an event has no gap to infer. (4) The gap is a flag for the planner, never a decision: nothing is assigned or removed because of it.
     **Published, adherence.** The adherence read model keeps one row per assignment of a PUBLISHED schedule and judges it: on time, late, no show, early leave (or cancelled, when the associate is taken off the shift) from the attendance facts below and from the passing of time, and raises ONE event on the same topic, `ScheduleAdherenceMissed`, when a row ENTERS `late` or `no_show`. It is never raised twice for one status of one row; a `no_show` followed by a late start is judged `late` and raised once more, at a higher `version`. `outcome` is `late` or `no_show`; `minutes_late` is the whole minutes between the scheduled start and the first start seen (0 for a no show); `scheduled_start` is the start of the shift window (UTC). Kafka key and CloudEvents subject: `<site>/<scheduled_shift_id>/<associate_id>` (a site or an associate id may hold a slash: read the `data`, never split the key); `version` is the version of the adherence row, which moves by one on every change of what the row says (not only when an event is raised), so the versions of the events of one key increase and are not consecutive (ADR 0016). The associate is an opaque id; the event carries no name, wage, cost or score, and adherence is a report and an alert for the planner, never an input of the schedule rules, the generator or any assignment decision.
 
+    **Published, time off.** The `TimeOffRequest` aggregate raises ONE event on the same topic, `TimeOffApproved`, when a request is approved: the associate is away from `from` to `to` (UTC, `to` excluded) for the `reason_code`, one of a closed list (`ANNUAL_LEAVE`, `PERSONAL`, `FAMILY`, `PUBLIC_DUTY`, `STUDY`, `UNPAID`, `OTHER`: no free text and no health reason, the roster needs to know that the associate is away and not why). An approved request blocks the roster of this service in its window. Requesting, declining and cancelling a request are internal and raise nothing, **including the cancellation of an approved request: no event tells a consumer that an approved time off ended** (ADR 0018 records why none exists yet, and that a consumer is the day one is added). Kafka key and CloudEvents subject: `<site>/<associate_id>` (a site or an associate id may hold a slash: read the `data`, never split the key); `version` is the version of the request, 2 for an approval of a request that was not changed before. The associate is an opaque id; the event carries no name, wage, cost, score or free text.
+
+    **What a consumer of the time off event must do.** The same delivery rules hold. (1) **Dedupe by the CloudEvents `id`.** (2) **Keep the highest `version` per `time_off_id`.** (3) Skip, never crash on, a `reason_code` it does not know: the list can grow by a new code without a new type.
+
     **What a consumer of the adherence event must do.** The same delivery rules hold. (1) **Dedupe by the CloudEvents `id`.** (2) **Keep the highest `version` per (`scheduled_shift_id`, `associate_id`)**: apply an event only when its `version` is higher than the one held for that key, never when it is equal or lower. (3) **Ignore unknown `type` values** on the topic. (4) **A breaking change is a new `.v2` type**, never a mutation of this one.
 
     **Consumed, attendance.** `AssociateShiftStarted` and `AssociateShiftEnded` of workforce-management (topic `warehouse.workforce.events`, types `com.warehouse.wes.workforce-management.associate.AssociateShiftStarted` and `...AssociateShiftEnded`, dataschemas `urn:warehouse:workforce-management:events:AssociateShiftStarted:v1` and `...AssociateShiftEnded:v1`), copied from the producer's own contract and pinned byte for byte (ADR 0016). Key and subject are the associate id; `data` is `associate_id` and, when the producer knows it, `site_code` (omitted when unknown: such a fact is stored and counted, never matched to a site and never read as all sites). The consumer is off unless `ATTENDANCE_CONSUMER_GROUP` is set. Every other type on that topic (`ShiftPlanCommitted`) is deliberately ignored; an unusable message goes to `warehouse.workforce.events.dlq`. No call is made to workforce-management.
@@ -69,7 +75,7 @@ channels:
   workforceSchedulingEvents:
     address: warehouse.workforce-scheduling.events
     title: workforce-scheduling integration topic
-    description: This service's integration topic. Written by the outbox relay; key = the id of the aggregate (the scheduled shift id, the associate id, the site code, the schedule key site/from/to for a publication, site/from/to/associate_id for an assignment event). Every message carries the CloudEvents content-type header and the trace context of the request that raised it.
+    description: This service's integration topic. Written by the outbox relay; key = the id of the aggregate (the scheduled shift id, the associate id, the site code, the schedule key site/from/to for a publication, site/from/to/associate_id for an assignment event, site/associate_id for an approved time off). Every message carries the CloudEvents content-type header and the trace context of the request that raised it.
     messages:
       ShiftScheduled:
         $ref: '#/components/messages/ShiftScheduled'
@@ -91,6 +97,8 @@ channels:
         $ref: '#/components/messages/CoverageGapDetected'
       ScheduleAdherenceMissed:
         $ref: '#/components/messages/ScheduleAdherenceMissed'
+      TimeOffApproved:
+        $ref: '#/components/messages/TimeOffApproved'
   warehousePlanningEvents:
     address: warehouse.warehouse-planning.events
     title: warehouse-planning integration topic (consumed)
@@ -116,6 +124,7 @@ operations:
     tags:
     - name: consumed
     - name: adherence
+    - name: timeoff
     channel:
       $ref: '#/channels/workforceEvents'
     messages:
@@ -137,7 +146,7 @@ operations:
     action: send
     title: Publish workforce-scheduling events
     summary: Publish the shift calendar, work profile, work rule and roster events through the transactional outbox.
-    description: The service sends the events of the ScheduledShift, WorkProfile, WorkRulePolicy and WorkSchedule aggregates and of the coverage and adherence read models to `warehouse.workforce-scheduling.events`. Consumers route on the full `type`.
+    description: The service sends the events of the ScheduledShift, WorkProfile, WorkRulePolicy, WorkSchedule and TimeOffRequest aggregates and of the coverage and adherence read models to `warehouse.workforce-scheduling.events`. Consumers route on the full `type`.
     tags:
     - name: shift
     - name: associate
@@ -158,6 +167,7 @@ operations:
     - $ref: '#/channels/workforceSchedulingEvents/messages/AssociateUnscheduled'
     - $ref: '#/channels/workforceSchedulingEvents/messages/CoverageGapDetected'
     - $ref: '#/channels/workforceSchedulingEvents/messages/ScheduleAdherenceMissed'
+    - $ref: '#/channels/workforceSchedulingEvents/messages/TimeOffApproved'
 components:
   messages:
     ShiftScheduled:
@@ -717,6 +727,42 @@ components:
             minutes_late: 90
             version: 3
             occurred_at: '2026-12-21T09:35:00Z'
+    TimeOffApproved:
+      x-no-consumer-reason: 'pending: no context consumes the approved time off yet (ADR 0018); workforce-management and warehouse-planning are the intended readers and each declares this type in its own asyncapi when its consumer lands, and this reason is deleted then'
+      name: TimeOffApproved
+      title: TimeOffApproved
+      summary: A time off request was approved, the associate is away for a window.
+      description: "CloudEvents 1.0 structured event of type `com.warehouse.wms.workforce-scheduling.timeoff.TimeOffApproved`. Raised once, when a REQUESTED request is approved. The roster of this service refuses an assignment inside the window from then on. Requested, declined and cancelled requests raise nothing, and neither does the cancellation of an approved one (ADR 0018): a consumer cannot learn that an approved window ended. Dedupe on the CloudEvents `id`; keep the highest `version` per `time_off_id`."
+      contentType: application/cloudevents+json
+      headers:
+        $ref: '#/components/schemas/EventHeaders'
+      payload:
+        $ref: '#/components/schemas/TimeOffApprovedEvent'
+      bindings:
+        kafka:
+          key:
+            type: string
+            description: "The site and the associate, site/associate_id (the CloudEvents subject): the decisions about one associate of one site stay in order on one partition. A site or an associate id may hold a slash: read the fields of `data`, never split the key."
+      examples:
+      - name: annual-leave
+        payload:
+          specversion: '1.0'
+          id: 9f7c2a1e-4b3d-4c5a-8e6f-1a2b3c4d5e21
+          source: /warehouse/workforce-scheduling
+          type: com.warehouse.wms.workforce-scheduling.timeoff.TimeOffApproved
+          subject: WH1/A-1001
+          datacontenttype: application/json
+          dataschema: urn:warehouse:workforce-scheduling:events:TimeOffApproved:v1
+          time: '2026-12-21T09:00:00Z'
+          data:
+            site: WH1
+            time_off_id: 0194f3c2-7b1a-7c3e-8a5e-1234567890ab
+            associate_id: A-1001
+            from: '2026-12-28T00:00:00Z'
+            to: '2027-01-02T00:00:00Z'
+            reason_code: ANNUAL_LEAVE
+            version: 2
+            occurred_at: '2026-12-21T09:00:00Z'
   schemas:
     LabourPlanCommittedEvent:
       type: object
@@ -1828,6 +1874,103 @@ components:
           const: urn:warehouse:workforce-scheduling:events:ScheduleAdherenceMissed:v1
         data:
           $ref: '#/components/schemas/ScheduleAdherenceMissedData'
+    TimeOffApprovedData:
+      type: object
+      description: "A time off request that was approved: the associate is away from `from` to `to`. Keep the highest `version` per `time_off_id`. The associate is an opaque id and the reason a code of a closed list: no name, wage, cost, score, free text or medical detail."
+      required:
+      - site
+      - time_off_id
+      - associate_id
+      - from
+      - to
+      - reason_code
+      - version
+      - occurred_at
+      properties:
+        site:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: The site code (1 to 64 bytes) the request was made at. The time off blocks the associate at every site.
+        time_off_id:
+          type: string
+          pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+          description: The request (a canonical lower-case version 7 UUID).
+        associate_id:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: The associate, an opaque id.
+        from:
+          type: string
+          format: date-time
+          description: The start of the window (UTC, whole minutes, included).
+        to:
+          type: string
+          format: date-time
+          description: The end of the window (UTC, whole minutes, excluded). At most 366 days after `from`, and an hour more across a clock change.
+        reason_code:
+          type: string
+          enum:
+          - ANNUAL_LEAVE
+          - PERSONAL
+          - FAMILY
+          - PUBLIC_DUTY
+          - STUDY
+          - UNPAID
+          - OTHER
+          description: Why the associate is away, a code of a closed list. A consumer skips a code it does not know.
+        version:
+          type: integer
+          minimum: 2
+          description: The version of the request the approval produced.
+        occurred_at:
+          type: string
+          format: date-time
+          description: When the request was approved (UTC).
+    TimeOffApprovedEvent:
+      type: object
+      description: The CloudEvents 1.0 envelope of TimeOffApproved.
+      required:
+      - specversion
+      - id
+      - source
+      - type
+      - subject
+      - time
+      - datacontenttype
+      - dataschema
+      - data
+      properties:
+        specversion:
+          type: string
+          const: '1.0'
+        id:
+          type: string
+          minLength: 1
+          description: 'CloudEvents id (UUID version 4), minted once for the occurrence and stored with the outbox row: a relay retry republishes the same id. Consumers dedupe on it.'
+        source:
+          type: string
+          const: /warehouse/workforce-scheduling
+        type:
+          type: string
+          const: com.warehouse.wms.workforce-scheduling.timeoff.TimeOffApproved
+        subject:
+          type: string
+          minLength: 1
+          description: The site and the associate, site/associate_id; also the Kafka message key.
+        time:
+          type: string
+          format: date-time
+          description: When the domain event occurred (UTC).
+        datacontenttype:
+          type: string
+          const: application/json
+        dataschema:
+          type: string
+          const: urn:warehouse:workforce-scheduling:events:TimeOffApproved:v1
+        data:
+          $ref: '#/components/schemas/TimeOffApprovedData'
     EventHeaders:
       type: object
       description: The Kafka headers every message carries. `content-type` marks the structured CloudEvents mode; `traceparent` and `tracestate` are the W3C trace context of the request that raised the event, captured when the event was written (not when the relay sent it).
