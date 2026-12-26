@@ -7,6 +7,8 @@ import (
 	"github.com/exaring/otelpgx"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/claudioed/workforce-management/internal/adapters/outbound/pgtrace"
 )
 
 // MaxConns is the analytics writer's (cmd/workforce-projector) per-process
@@ -78,7 +80,7 @@ func newPoolWithLimits(ctx context.Context, databaseURL string, maxConns int32, 
 	if err != nil {
 		return nil, err
 	}
-	cfg.ConnConfig.Tracer = otelpgx.NewTracer()
+	cfg.ConnConfig.Tracer = pgtrace.New()
 	cfg.MaxConns = maxConns
 	if readOnly {
 		if cfg.ConnConfig.RuntimeParams == nil {

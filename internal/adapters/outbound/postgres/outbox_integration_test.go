@@ -537,8 +537,8 @@ func poisonAttempts(t *testing.T, pool *pgxpool.Pool) (int, string) {
 
 // TestOutboxRelay_MaxAttempts_PoisonRowIsExcludedAndTheNextRowPublishes pins
 // gap fix D12 (ADR 0036): once a row has failed WithMaxAttempts times the
-// relay stops claiming it, logs it once at ERROR with id, topic, type and
-// key, and the rows behind it (same key included) publish. The row stays in
+// relay stops claiming it, logs it once at ERROR with id, topic and type
+// (never the key, an associate id), and the rows behind it (same key included) publish. The row stays in
 // outbox_events with attempts and last_error, and re-arming it
 // (attempts = 0) makes it publish again.
 func TestOutboxRelay_MaxAttempts_PoisonRowIsExcludedAndTheNextRowPublishes(t *testing.T) {
@@ -560,8 +560,8 @@ func TestOutboxRelay_MaxAttempts_PoisonRowIsExcludedAndTheNextRowPublishes(t *te
 		t.Fatalf("poison row: attempts=%d last_error=%q, want 2 and the send error", attempts, lastErr)
 	}
 	if !strings.Contains(logs.String(), `"level":"ERROR"`) || !strings.Contains(logs.String(), "attempt cap") ||
-		!strings.Contains(logs.String(), `"key":"A1"`) || !strings.Contains(logs.String(), `"outbox_id"`) {
-		t.Fatalf("reaching the cap must log an ERROR naming the row (id, topic, type, key), got %s", logs.String())
+		strings.Contains(logs.String(), "A1") || !strings.Contains(logs.String(), `"outbox_id"`) {
+		t.Fatalf("reaching the cap must log an ERROR naming the row (id, topic, type) and no associate id, got %s", logs.String())
 	}
 
 	// Pass 3: the poison row is excluded; the two rows behind it publish.

@@ -224,8 +224,9 @@ func (r *OutboxRelay) failRow(ctx context.Context, tx pgx.Tx, p pendingOutboxRow
 	if cerr := tx.Commit(ctx); cerr != nil {
 		err = errors.Join(err, fmt.Errorf("postgres: commit relay pass: %w", cerr))
 	} else if r.maxAttempts > 0 && attempts >= r.maxAttempts {
+		// Never the key: on associate events it is the associate id.
 		r.logger.ErrorContext(ctx, "outbox relay: row reached the attempt cap and is no longer claimed",
-			"outbox_id", p.id, "topic", p.enc.Topic, "event_type", sanitizeLog(p.enc.EventType), "key", sanitizeLog(string(p.enc.Key)),
+			"outbox_id", p.id, "topic", p.enc.Topic, "event_type", sanitizeLog(p.enc.EventType),
 			"attempts", attempts, "max_attempts", r.maxAttempts, "error", sanitizeErr(err),
 			"rearm", "UPDATE outbox_events SET attempts = 0 WHERE id = <outbox_id>")
 	}
