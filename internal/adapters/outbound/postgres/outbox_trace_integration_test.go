@@ -25,6 +25,7 @@ import (
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/propagation"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/claudioed/workforce-management/internal/adapters/kafka/cloudevents"
@@ -36,10 +37,10 @@ import (
 // installW3CTracing installs a real SDK tracer provider and the W3C
 // trace-context propagator globally (what telemetry.Setup does in
 // production), restoring the previous globals when the test ends.
-func installW3CTracing(t *testing.T) trace.Tracer {
+func installW3CTracing(t *testing.T, opts ...sdktrace.TracerProviderOption) trace.Tracer {
 	t.Helper()
 	prevTP, prevProp := otel.GetTracerProvider(), otel.GetTextMapPropagator()
-	tp := sdktrace.NewTracerProvider()
+	tp := sdktrace.NewTracerProvider(opts...)
 	otel.SetTracerProvider(tp)
 	otel.SetTextMapPropagator(propagation.TraceContext{})
 	t.Cleanup(func() {
@@ -173,11 +174,12 @@ func relayOnceTo(t *testing.T, pool *pgxpool.Pool, brokers []string, rows int) {
 
 // TestOutboxTrace_TraceparentCrossesTheOutboxToKafka: a use case runs inside
 // a request span; the outbox row stores that span's traceparent; the relay
-// (a later pass, no span of its own) sends it as a Kafka header; and a
-// consumer extracting it with the global propagator lands on the request's
-// trace and span.
+// (a later pass, on a span-less context) publishes each row inside a producer
+// span parented on it; and a consumer extracting the Kafka header lands on
+// that producer span, in the request's trace.
 func TestOutboxTrace_TraceparentCrossesTheOutboxToKafka(t *testing.T) {
-	tracer := installW3CTracing(t)
+	spans := tracetest.NewSpanRecorder()
+	tracer := installW3CTracing(t, sdktrace.WithSpanProcessor(spans))
 	pool := outboxDB(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
@@ -203,32 +205,39 @@ func TestOutboxTrace_TraceparentCrossesTheOutboxToKafka(t *testing.T) {
 	// One shift start is two rows (integration and analytics, ADR 0046).
 	relayOnceTo(t, pool, brokers, 2)
 
-	im := readOneMessage(t, ctx, brokers, outboundkafka.Topic)
-	if got, ok := kafkaHeaderValue(im.Headers, "traceparent"); !ok || got != wantTraceparent {
-		t.Fatalf("integration Kafka traceparent = %q (present=%v), want %q", got, ok, wantTraceparent)
+	// publishSpan returns the context a consumer of msg would parent on, after
+	// checking it is a producer span, child of the request span.
+	publishSpan := func(msg kafkago.Message) {
+		t.Helper()
+		parent := trace.SpanContextFromContext(otel.GetTextMapPropagator().Extract(context.Background(), kafkaHeaderCarrier(msg.Headers)))
+		if parent.TraceID() != want.TraceID() || !parent.IsRemote() {
+			t.Fatalf("consumer would parent on %s (remote=%v), want trace %s", parent.TraceID(), parent.IsRemote(), want.TraceID())
+		}
+		for _, s := range spans.Ended() {
+			if s.SpanContext().SpanID() == parent.SpanID() {
+				if s.SpanKind() != trace.SpanKindProducer || s.Parent().SpanID() != want.SpanID() {
+					t.Fatalf("publish span kind %v parent %s, want a producer child of %s", s.SpanKind(), s.Parent().SpanID(), want.SpanID())
+				}
+				return
+			}
+		}
+		t.Fatalf("no publish span %s was recorded", parent.SpanID())
 	}
+
+	publishSpan(readOneMessage(t, ctx, brokers, outboundkafka.Topic))
 
 	msg := readOneMessage(t, ctx, brokers, outboundkafka.AnalyticsTopic)
-	got, ok := kafkaHeaderValue(msg.Headers, "traceparent")
-	if !ok || got != wantTraceparent {
-		t.Fatalf("Kafka traceparent = %q (present=%v), want %q", got, ok, wantTraceparent)
-	}
+	publishSpan(msg)
 	if ct, _ := kafkaHeaderValue(msg.Headers, "content-type"); ct != cloudevents.MediaType {
 		t.Fatalf("content-type header lost on the outbox path: %+v", msg.Headers)
-	}
-
-	consumerCtx := otel.GetTextMapPropagator().Extract(context.Background(), kafkaHeaderCarrier(msg.Headers))
-	parent := trace.SpanContextFromContext(consumerCtx)
-	if parent.TraceID() != want.TraceID() || parent.SpanID() != want.SpanID() || !parent.IsRemote() {
-		t.Fatalf("consumer would parent on %s/%s (remote=%v), want the request span %s/%s",
-			parent.TraceID(), parent.SpanID(), parent.IsRemote(), want.TraceID(), want.SpanID())
 	}
 }
 
 // TestOutboxTrace_RowWithoutTraceHeadersRelaysUnchanged pins the other half:
 // a row written with no trace context (no active span, or a row that
-// predates trace capture, headers left at their '[]' default) relays with exactly its stored key
-// and value and carries no traceparent a consumer could mis-parent onto.
+// predates trace capture, headers left at their '[]' default) relays with
+// exactly its stored key and value, and carries only the context of its own
+// publish span.
 func TestOutboxTrace_RowWithoutTraceHeadersRelaysUnchanged(t *testing.T) {
 	installW3CTracing(t)
 	pool := outboxDB(t)
@@ -249,8 +258,8 @@ func TestOutboxTrace_RowWithoutTraceHeadersRelaysUnchanged(t *testing.T) {
 	if string(msg.Key) != "associate-untraced" || string(msg.Value) != `{}` {
 		t.Fatalf("row relayed changed: key=%q value=%q", msg.Key, msg.Value)
 	}
-	if len(msg.Headers) != 0 {
-		t.Fatalf("a row without stored headers must relay with none, got %+v", msg.Headers)
+	if len(msg.Headers) != 1 || msg.Headers[0].Key != "traceparent" {
+		t.Fatalf("a row without stored headers must relay with only the publish span's traceparent, got %+v", msg.Headers)
 	}
 }
 

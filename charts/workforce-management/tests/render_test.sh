@@ -237,4 +237,13 @@ helm template "$release" "$chart_dir" "${infra[@]}" --show-only templates/a2a-de
 helm template "$release" "$chart_dir" "${infra[@]}" --show-only templates/a2a-route.yaml | grep -q "replacePrefixMatch: /$" || fail "infra values: the a2a route must rewrite to /"
 helm template "$release" "$chart_dir" "${infra[@]}" --show-only templates/projector-deployment.yaml >/dev/null || fail "infra values: projector"
 
+# --- observability env for every component (fleet standard v2) -------------------------
+for c in deployment mcp-deployment a2a-deployment projector-deployment reports-deployment; do
+  out="$(render "${analytics[@]}" --set mcp.enabled=true --set a2a.enabled=true --set environment=staging --show-only "templates/$c.yaml")"
+  for name in OTEL_EXPORTER_OTLP_ENDPOINT OTEL_SERVICE_NAME SERVICE_VERSION ENVIRONMENT; do
+    grep -q "name: $name$" <<<"$out" || fail "$c: $name is not rendered"
+  done
+  [[ "$(env_value "$out" ENVIRONMENT)" == "staging" ]] || fail "$c: ENVIRONMENT must follow .Values.environment"
+done
+
 echo "PASS: workforce-management chart render assertions"

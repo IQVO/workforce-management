@@ -46,6 +46,8 @@ import (
 	"github.com/claudioed/workforce-management/internal/adapters/kafka/cloudevents"
 	"github.com/claudioed/workforce-management/internal/analytics/report"
 	"github.com/claudioed/workforce-management/internal/application/ports"
+
+	"github.com/claudioed/workforce-management/internal/adapters/decodeerr"
 )
 
 // tracerName identifies this adapter's instrumentation scope.
@@ -275,8 +277,9 @@ func (c *AnalyticsConsumer) Handle(ctx context.Context, msg segmentio.Message) e
 	defer span.End()
 
 	if err := c.HandleMessage(ctx, msg.Value); err != nil {
-		span.RecordError(err)
-		span.SetStatus(codes.Error, err.Error())
+		safe := decodeerr.Safe(err)
+		span.RecordError(safe)
+		span.SetStatus(codes.Error, safe.Error())
 		return err
 	}
 	return nil
@@ -331,6 +334,7 @@ func (c *AnalyticsConsumer) handleFetchedMessage(ctx context.Context, msg segmen
 // publishes msg to the dead-letter topic before committing its offset
 // either way.
 func (c *AnalyticsConsumer) deadLetterAndCommit(ctx context.Context, span trace.Span, msg segmentio.Message, cause error) error {
+	cause = decodeerr.Safe(cause)
 	span.RecordError(cause)
 	span.SetStatus(codes.Error, cause.Error())
 	c.Logger.ErrorContext(ctx, "analytics: exhausted retries, sending to dead-letter topic",
@@ -394,11 +398,11 @@ func (c *AnalyticsConsumer) dlqPublish(ctx context.Context, msg segmentio.Messag
 		segmentio.Header{Key: "x-dlq-error", Value: []byte(cause.Error())},
 		segmentio.Header{Key: "x-dlq-failed-at", Value: []byte(time.Now().UTC().Format(time.RFC3339))},
 	)
-	return c.dlqWriter.WriteMessages(ctx, segmentio.Message{
+	return publishDeadLetter(ctx, msg.Topic+analyticsDLQTopicSuffix, segmentio.Message{
 		Key:     msg.Key,
 		Value:   msg.Value,
 		Headers: headers,
-	})
+	}, c.dlqWriter.WriteMessages)
 }
 
 // commit acknowledges msg so it is never redelivered. Only a commit failure
@@ -438,7 +442,7 @@ func decodeAnalyticsEvent(raw []byte) (analyticsEvent, error) {
 		return out, nil
 	}
 	if err := e.DataAs(&out.Data); err != nil {
-		return analyticsEvent{}, fmt.Errorf("analytics: decode %s data: %w", out.Type, err)
+		return analyticsEvent{}, fmt.Errorf("analytics: decode %s data: %w", out.Type, decodeerr.Data(e, &analyticsData{}))
 	}
 	return out, nil
 }

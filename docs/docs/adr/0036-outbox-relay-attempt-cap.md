@@ -51,8 +51,9 @@ nothing published until an operator deleted or fixed the row by hand.
    only deletes published rows, so it never removes it.
 4. **One ERROR line.** The failure that brings a row to the cap is logged at
    ERROR after the pass commits: `outbox relay: row reached the attempt cap
-   and is no longer claimed`, with `outbox_id`, `topic`, `event_type`, `key`,
-   `attempts`, `max_attempts`, the send `error` and the re-arm statement.
+   and is no longer claimed`, with `outbox_id`, `topic`, `event_type`,
+   `attempts`, `max_attempts`, the send `error` and the re-arm statement. The
+   Kafka key is not logged: on associate events it is the associate id.
 5. **Re-arm.** An operator re-arms a row after fixing the cause with
    `UPDATE outbox_events SET attempts = 0 WHERE id = ...`; the next pass
    claims it again.

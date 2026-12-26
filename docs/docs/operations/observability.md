@@ -25,6 +25,12 @@ The resource attributes on everything are `service.name` (`OTEL_SERVICE_NAME`:
 data is dropped, and the final flush logs `telemetry shutdown did not flush
 cleanly` or `opentelemetry shutdown failed`.
 
+Since [ADR 0048](../adr/0048-fleet-observability-standard-v2.md) every HTTP
+server shares `internal/adapters/httpobs` (`/healthz` and `/readyz` are not
+traced, measured or logged), request logs and server spans carry the route
+pattern and never the raw path, every published message and consumed message has
+its own span, and no associate id is written to a log or a span.
+
 ## Metrics
 
 ### Service-owned instruments

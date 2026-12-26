@@ -4,6 +4,8 @@ import (
 	"context"
 	"log/slog"
 	"os"
+
+	"github.com/claudioed/workforce-management/internal/adapters/decodeerr"
 )
 
 // RunConsumer runs a Kafka consumer loop and ends the process when the loop
@@ -31,6 +33,6 @@ func runConsumer(ctx context.Context, logger *slog.Logger, name string, run func
 	if err == nil || ctx.Err() != nil {
 		return
 	}
-	logger.Error(name+" consumer stopped; exiting so the pod restarts", "error", err)
+	logger.Error(name+" consumer stopped; exiting so the pod restarts", "error", decodeerr.Describe(err))
 	exit(1)
 }

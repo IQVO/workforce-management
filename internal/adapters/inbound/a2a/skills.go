@@ -22,6 +22,8 @@ import (
 	"github.com/claudioed/workforce-management/internal/domain/pathcatalog"
 	"github.com/claudioed/workforce-management/internal/domain/shared"
 	"github.com/claudioed/workforce-management/internal/domain/shiftplan"
+
+	"github.com/claudioed/workforce-management/internal/adapters/decodeerr"
 )
 
 // tracerName is the OTel instrumentation scope for A2A skill spans, mirroring
@@ -75,13 +77,20 @@ func answer(deps Deps, ctx context.Context, ec *a2asrv.ExecutorContext) a2a.Even
 		return reply(ec, envelope{Skill: "", Problem: problem}, problem.summary())
 	}
 
-	ctx, span := otel.Tracer(tracerName).Start(ctx, "a2a.skill "+req.Skill)
+	// The skill id is chosen by the client: bound it before it names a span.
+	skill := req.Skill
+	if skill != skillStaffingStatus && skill != skillAssignLabor {
+		skill = "unknown"
+	}
+	ctx, span := otel.Tracer(tracerName).Start(ctx, "a2a.skill "+skill)
 	defer span.End()
-	span.SetAttributes(attribute.String("a2a.skill", req.Skill))
+	span.SetAttributes(attribute.String("a2a.skill", skill))
 
 	dto, problem := run(deps, ctx, req)
 	if problem != nil {
-		span.SetStatus(codes.Error, problem.Detail)
+		// Title, never Detail: the detail can quote the request.
+		span.RecordError(errors.New(problem.Title))
+		span.SetStatus(codes.Error, problem.Title)
 		return reply(ec, envelope{Skill: req.Skill, Problem: problem}, problem.summary())
 	}
 	return reply(ec, envelope{Skill: req.Skill, Data: dto}, dto.Summary())
@@ -191,7 +200,7 @@ func (d Deps) staffingStatus(ctx context.Context, rawArgs json.RawMessage) (staf
 	}
 	planKey, scope, err := shared.ResolveGapLookup(args.SiteCode, "")
 	if err != nil {
-		return staffingStatus{}, problemFromUseCase(err)
+		return staffingStatus{}, problemFromUseCase(ctx, err)
 	}
 	if strings.TrimSpace(args.ShiftId) == "" || strings.TrimSpace(args.PathId) == "" {
 		return staffingStatus{}, problemInvalidArgument(errors.New("siteCode, shiftId and pathId are required"))
@@ -206,18 +215,18 @@ func (d Deps) staffingStatus(ctx context.Context, rawArgs json.RawMessage) (staf
 		return staffingStatus{}, problemInvalidArgument(errors.New("plannedRate must be greater than zero"))
 	}
 	if err := d.validatePathId(args.PathId); err != nil {
-		return staffingStatus{}, problemFromUseCase(err)
+		return staffingStatus{}, problemFromUseCase(ctx, err)
 	}
 
 	gap, err := d.GetStaffingGap.ExecuteForSite(ctx, planKey, args.ShiftId, shared.PathId(args.PathId), scope)
 	if err != nil {
-		return staffingStatus{}, problemFromUseCase(err)
+		return staffingStatus{}, problemFromUseCase(ctx, err)
 	}
 	var sizing *headsSizing
 	if args.Charge != nil {
 		heads, _, _, _, err := d.ProposePathPlan.Execute(ctx, planKey, shared.PathId(args.PathId), *args.Charge, *args.PlannedRate)
 		if err != nil {
-			return staffingStatus{}, problemFromUseCase(err)
+			return staffingStatus{}, problemFromUseCase(ctx, err)
 		}
 		sizing = &headsSizing{Charge: *args.Charge, PlannedRate: *args.PlannedRate, ProposedHeads: heads}
 	}
@@ -241,11 +250,11 @@ func (d Deps) assignLabor(ctx context.Context, rawArgs json.RawMessage) (laborAs
 		return laborAssigned{}, problemInvalidArgument(err)
 	}
 	if err := d.validatePathId(args.PathId); err != nil {
-		return laborAssigned{}, problemFromUseCase(err)
+		return laborAssigned{}, problemFromUseCase(ctx, err)
 	}
 	la, err := d.AssignLabor.ExecuteInitiatedBy(ctx, shared.AssociateId(args.AssociateId), shared.PathId(args.PathId), initiator)
 	if err != nil {
-		return laborAssigned{}, problemFromUseCase(err)
+		return laborAssigned{}, problemFromUseCase(ctx, err)
 	}
 	return toLaborAssigned(la), nil
 }
@@ -257,7 +266,7 @@ func (d Deps) assignLabor(ctx context.Context, rawArgs json.RawMessage) (laborAs
 // RFC 7807-shaped problems (ADR-0005); anything unrecognised is an internal
 // failure, still answered as a problem — status 500 — so the calling agent
 // always receives a structured, machine-readable result.
-func problemFromUseCase(err error) *problem {
+func problemFromUseCase(ctx context.Context, err error) *problem {
 	switch {
 	case errors.Is(err, ports.ErrNotFound):
 		return &problem{Type: problemTypeBase + "/not-found", Title: "Resource not found", Detail: err.Error(), Status: 404}
@@ -290,7 +299,7 @@ func problemFromUseCase(err error) *problem {
 	case errors.Is(err, ports.ErrInstalledCapacityUnavailable):
 		return &problem{Type: problemTypeBase + "/dependency-unavailable", Title: "A dependency could not be reached, retry later", Detail: err.Error(), Status: 503}
 	default:
-		slog.Error("a2a skill failed", "error", logReplacer.Replace(err.Error()))
+		slog.ErrorContext(ctx, "a2a skill failed", "error", logReplacer.Replace(decodeerr.Describe(err)))
 		return &problem{Type: problemTypeBase + "/internal", Title: "Unexpected failure executing the skill", Detail: "the skill failed; see server logs (trace id in the response metadata)", Status: 500}
 	}
 }

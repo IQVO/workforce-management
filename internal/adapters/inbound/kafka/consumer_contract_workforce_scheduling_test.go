@@ -8,9 +8,12 @@ package kafka
 // (testdata/workforce-scheduling.asyncapi.yaml, registered in
 // contracts/pinned.json; the pinned-contracts CI job fails when the copy drifts
 // from IQVO/workforce-scheduling@develop). Provenance: copied verbatim from
-// IQVO/workforce-scheduling develop at 548ca9a, which added the work-rule policy
-// event to the same topic; this consumer does not act on it and ignores it like
-// the shift events. The producer's file is AsyncAPI 3.0:
+// IQVO/workforce-scheduling develop at b8cfa4e. Since the previous pin the producer
+// added the adherence event ScheduleAdherenceMissed (examples no-show and late) to
+// the same topic, and now documents the attendance events it consumes; the roster,
+// work-rule policy, coverage and adherence events on the topic are not acted on
+// here and are ignored like the shift events.
+// The producer's file is AsyncAPI 3.0:
 // channel messages and operations, examples under components.messages.
 //
 // Golden fixtures are the producer spec's OWN examples, never hand-written.
@@ -191,12 +194,13 @@ func TestQualificationConsumerIgnoresTheProducersWorkRulePolicyEvent(t *testing.
 	}
 }
 
-// The roster events (a published work schedule and its amendments) share the
+// The roster events (a published work schedule and its amendments), the
+// coverage event (its ADR 0014) and the adherence event share the
 // topic too. Qualifications do not depend on them, so every example decodes to
 // "not ours".
 func TestQualificationConsumerIgnoresTheProducersRosterEvents(t *testing.T) {
 	s := loadPinnedScheduling(t)
-	for _, msg := range []string{"SchedulePublished", "AssociateScheduled", "AssociateUnscheduled"} {
+	for _, msg := range []string{"SchedulePublished", "AssociateScheduled", "AssociateUnscheduled", "CoverageGapDetected", "ScheduleAdherenceMissed"} {
 		examples := s.Components.Messages[msg].Examples
 		if len(examples) == 0 {
 			t.Fatalf("the pinned spec carries no %s example", msg)
@@ -210,13 +214,33 @@ func TestQualificationConsumerIgnoresTheProducersRosterEvents(t *testing.T) {
 	}
 }
 
+// SchedulePublished made by an agent carries an optional initiated_by object on
+// top of the shape of a REST publication; it is still not ours and still no error.
+func TestQualificationConsumerIgnoresASchedulePublishedMadeByAnAgent(t *testing.T) {
+	s := loadPinnedScheduling(t)
+	raw := s.example(t, "SchedulePublished", "published-by-agent")
+	var ev struct {
+		Data map[string]any `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &ev); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := ev.Data["initiated_by"].(map[string]any); !ok {
+		t.Fatalf("the producer's published-by-agent example carries no initiated_by: %v", ev.Data)
+	}
+	m, err := decodeQualification(raw)
+	if err != nil || m.relevant {
+		t.Errorf("SchedulePublished/published-by-agent: decode = %+v, %v; want ignored without error", m, err)
+	}
+}
+
 // A message the producer adds to the channel has to be decided on: either this
 // consumer acts on it, or it is named here as ignored, deliberately.
 func TestEveryMessageOfThePinnedChannelIsConsumedOrDeliberatelyIgnored(t *testing.T) {
 	s := loadPinnedScheduling(t)
 	consumed := []string{"QualificationGranted", "QualificationRevoked"}
 	ignored := []string{"ShiftScheduled", "ShiftCancelled", "WorkRulePolicyChanged",
-		"SchedulePublished", "AssociateScheduled", "AssociateUnscheduled"}
+		"SchedulePublished", "AssociateScheduled", "AssociateUnscheduled", "CoverageGapDetected", "ScheduleAdherenceMissed"}
 	for name := range s.Channels["workforceSchedulingEvents"].Messages {
 		if !slices.Contains(consumed, name) && !slices.Contains(ignored, name) {
 			t.Errorf("the pinned channel carries %s: decide whether this consumer acts on it or add it to the ignored list with its own test", name)
