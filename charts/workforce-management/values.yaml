@@ -204,6 +204,9 @@ config:
   # idempotencyKeyTtl is also the REPLAY WINDOW of the Idempotency-Key
   # contract (ADR-0027): a retry older than this is a brand-new request.
   housekeepingInterval: "1h"
+  # How often head counts per process path are published on
+  # warehouse.workforce.events (ADR 0049). "0" (default) = off.
+  pathHeadcountInterval: "0"
   idempotencyKeyTtl: "24h"
   outboxRetention: "168h"
   # Graceful shutdown (ADR-0022 section 8): after SIGTERM /readyz flips to

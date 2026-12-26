@@ -22,6 +22,7 @@
 //	HTTP_ADDR                   listen address (default :8080)
 //	OUTBOX_RELAY_INTERVAL       relay poll interval (default 1s)
 //	OUTBOX_MAX_ATTEMPTS         failures before the relay excludes a row (default 20, 0 = unlimited)
+//	PATH_HEADCOUNT_INTERVAL     head count sampling interval (ADR 0049; default 0 = off)
 //	SHUTDOWN_DRAIN_DELAY        wait after flipping /readyz before closing (default 10s)
 //
 // /readyz is the drain gate AND a Postgres ping AND a Kafka metadata check
@@ -189,18 +190,19 @@ func run(ctx context.Context) error {
 
 	server := newHTTPServer(settings.httpAddr, inbound.NewRouter(handler, logger, serviceName))
 
-	// The housekeeping sweeper (ADR-0028) bounds idempotency_keys and the
-	// published tail of outbox_events. It is stopped in the shutdown
-	// sequence BEFORE the pool closes; the deferred call covers the
-	// listener-failure path (stop is idempotent).
-	stopSweeper := startSweeper(pool, housekeepingSettingsFromEnv(logger), logger)
-	defer stopSweeper()
+	// The background jobs: the housekeeping sweeper (ADR-0028) bounds
+	// idempotency_keys and the published tail of outbox_events; the head count
+	// sampler (ADR 0049) is off unless PATH_HEADCOUNT_INTERVAL is set. They are
+	// stopped in the shutdown sequence BEFORE the pool closes; the deferred
+	// call covers the listener-failure path (stop is idempotent).
+	stopJobs := startBackgroundJobs(pool, repos.publisher, repos.uow, logger)
+	defer stopJobs()
 
 	// Stopping the Kafka consumers is step 4 of the ADR-0022 §8 shutdown
 	// sequence, after the HTTP drain.
 	stopConsumers := consumerStopper(cancelCatalogueConsumer, kafkaCatalogue, cancelRateConsumer, kafkaMeasuredRate, cancelLabourPlan, labourPlan, cancelQualification, qualification)
 
-	return serveWorkforce(ctx, logger, settings.httpAddr, server, readiness, repos.relay, stopConsumers, stopSweeper)
+	return serveWorkforce(ctx, logger, settings.httpAddr, server, readiness, repos.relay, stopConsumers, stopJobs)
 }
 
 // newHTTPServer is the API's listener configuration: the router behind a header

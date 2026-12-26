@@ -62,6 +62,9 @@ regrouped="$(render --set labourPlan.consumerGroup=g-labour --show-only template
 # is set.
 [[ "$(grep -A1 'name: QUALIFICATION_CONSUMER_GROUP$' <<<"$api_deployment" | grep -c 'value: ""')" == "1" ]] || fail "QUALIFICATION_CONSUMER_GROUP must render empty (consumer off) by default"
 grep -q '^  QUALIFICATION_CONSUMER_GROUP: ""' <<<"$configmap" || fail "the ConfigMap must carry an empty QUALIFICATION_CONSUMER_GROUP by default"
+grep -q '^  PATH_HEADCOUNT_INTERVAL: "0"' <<<"$configmap" || fail "the head count sampler must be off by default (ADR 0049)"
+sampled="$(render --set config.pathHeadcountInterval=1m --show-only templates/configmap.yaml)"
+grep -q '^  PATH_HEADCOUNT_INTERVAL: "1m"' <<<"$sampled" || fail "config.pathHeadcountInterval does not reach PATH_HEADCOUNT_INTERVAL"
 qualified="$(render --set qualification.consumerGroup=g-qual --show-only templates/deployment.yaml)"
 [[ "$(env_value "$qualified" QUALIFICATION_CONSUMER_GROUP)" == "g-qual" ]] || fail "qualification.consumerGroup does not reach QUALIFICATION_CONSUMER_GROUP"
 grep -A4 'name: DATABASE_URL$' <<<"$api_deployment" | grep -q 'secretKeyRef:' || fail "DATABASE_URL must come from a Secret (secretKeyRef)"

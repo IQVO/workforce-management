@@ -2,7 +2,8 @@
 // It publishes to the shared cross-service broker described in
 // INTEGRATION.md, on topic warehouse.workforce.events (ADR-0026): one
 // ShiftPlanCommitted CloudEvent per PathPlan line, and one message each for
-// AssociateShiftStarted and AssociateShiftEnded (ADR 0046).
+// AssociateShiftStarted and AssociateShiftEnded (ADR 0046), and one per
+// PathHeadcountSampled (ADR 0049).
 package kafka
 
 import (
@@ -110,7 +111,7 @@ func (p *Publisher) Close() error {
 // com.warehouse.wes.workforce-management.shiftplan.ShiftPlanCommitted, and
 // `subject` = the ShiftPlan aggregate id "<buildingId>/<shiftId>" — the same
 // value as the Kafka key; the line's path_id stays in `data`. Every other event type is ignored: the integration topic carries
-// ShiftPlanCommitted and the two attendance events only. Every message is keyed with
+// ShiftPlanCommitted, the two attendance events and PathHeadcountSampled (ADR 0049) only. Every message is keyed with
 // shiftPlanKey(buildingId, shiftId) — the ShiftPlan aggregate's identity
 // (ShiftPlan is keyed by building + shift, see internal/domain/shiftplan) —
 // so every PathPlan-line message for the same commit, and every subsequent
@@ -127,11 +128,11 @@ func (p *Publisher) Encode(ctx context.Context, events ...shared.DomainEvent) ([
 	var out []Encoded
 	propagator := otel.GetTextMapPropagator()
 	for _, e := range events {
-		enc, attendance, err := p.encodeAttendance(ctx, e, propagator)
+		enc, single, err := p.encodeSingle(ctx, e, propagator)
 		if err != nil {
 			return nil, err
 		}
-		if attendance {
+		if single {
 			out = append(out, enc)
 			continue
 		}
@@ -178,6 +179,16 @@ func (p *Publisher) Encode(ctx context.Context, events ...shared.DomainEvent) ([
 		}
 	}
 	return out, nil
+}
+
+// encodeSingle encodes the events that are one integration message each. The
+// bool is false for any other event.
+func (p *Publisher) encodeSingle(ctx context.Context, e shared.DomainEvent, propagator propagation.TextMapPropagator) (Encoded, bool, error) {
+	if sampled, ok := e.(shared.PathHeadcountSampled); ok {
+		enc, err := p.encodeHeadcount(ctx, sampled, propagator)
+		return enc, true, err
+	}
+	return p.encodeAttendance(ctx, e, propagator)
 }
 
 // encodeAttendance encodes AssociateShiftStarted and AssociateShiftEnded as one

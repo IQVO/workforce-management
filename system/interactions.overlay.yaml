@@ -4,7 +4,7 @@
 #
 # Outbound calls: two REST edges, both to fulfillment-execution / labor-performance
 # (see the rest interactions). Events published go through the transactional
-# outbox (ADR-0016) to warehouse.workforce.events (ShiftPlanCommitted only) and
+# outbox (ADR-0016) to warehouse.workforce.events (ShiftPlanCommitted, attendance, PathHeadcountSampled) and
 # warehouse.workforce.analytics (every domain event).
 apiVersion: warehouse/interactions/v1
 application: ../application.yaml
@@ -129,6 +129,24 @@ interactions:
       triggers:
         - { kind: api, via: rest, ref: endAssociateShift, actor: "human:shift-supervisor" }
       purpose: Analytics copy of AssociateShiftEnded for the analytics projector (reports read model and data platform).
+      criticality: best-effort
+      onFailure: outbox-retry
+
+  # --- SamplePathHeadcount (ADR 0049, off until PATH_HEADCOUNT_INTERVAL is set)
+  - id: sample-path-headcount-publish-path-headcount-sampled
+    technology: event.publish
+    operation:
+      asset: workforce-management/asyncapi
+      id: consumeWorkforceEvents
+      effect: write
+      event: { channel: warehouse.workforce.events, type: com.warehouse.wes.workforce-management.assignment.PathHeadcountSampled }
+    business:
+      capability: workforce.labor-assignment
+      process: path-headcount-sampling
+      useCase: SamplePathHeadcount
+      triggers:
+        - { kind: schedule, ref: SamplePathHeadcount, actor: system }
+      purpose: Publish how many people each process path has at each site, as counts only, so another context can project the backlog (ADR 0049).
       criticality: best-effort
       onFailure: outbox-retry
 

@@ -124,7 +124,8 @@ func newServer(idleShare ports.IdleShareClient, installedCapacity ports.Installe
 		Readiness:           readiness,
 	}
 
-	return httptest.NewServer(inboundhttp.NewRouter(handler, slog.New(slog.NewTextHandler(io.Discard, nil)), "")), &harness{published: pub, readiness: readiness, clock: clock, requirements: requirements}
+	return httptest.NewServer(inboundhttp.NewRouter(handler, slog.New(slog.NewTextHandler(io.Discard, nil)), "")), &harness{published: pub, readiness: readiness, clock: clock, requirements: requirements,
+		sampler: &usecases.SamplePathHeadcount{Headcounts: memory.NewHeadcountRepo(assignments, associates), Events: pub, Clock: clock}}
 }
 
 // fixedIdleShareClient is a BDD-suite test double for
@@ -724,6 +725,7 @@ func InitializeScenario(sc *godog.ScenarioContext) {
 	sc.Step(`^the proposed heads are trimmed to (\d+) with a non-empty trim reason$`, w.proposedHeadsAreTrimmedWithNonEmptyTrimReason)
 
 	registerWave2(sc, w)                  // features_wave2_test.go
+	registerHeadcount(sc, w)              // steps_headcount_test.go
 	registerRules(sc, w)                  // steps_rules_test.go
 	registerLabourPlan(sc, w)             // steps_labour_plan_test.go
 	registerLabourRequirementRules(sc, w) // steps_rules_test.go (ADR 0043 copy)

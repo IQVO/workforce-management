@@ -16,7 +16,7 @@ two REST edges are selected by an env var. The table below lists every edge in
 
 | Direction | Counterpart | Mechanism | Selected by | Default |
 | --- | --- | --- | --- | --- |
-| Out | `wes-work-planning`, `warehouse-planning` | Kafka `warehouse.workforce.events` (`ShiftPlanCommitted`; plus `AssociateShiftStarted` and `AssociateShiftEnded`, [ADR 0046](../adr/0046-attendance-events-on-the-integration-topic.md)), through the transactional outbox | always (`KAFKA_BROKERS` required) | n/a: there is no log-only publisher |
+| Out | `wes-work-planning`, `warehouse-planning` | Kafka `warehouse.workforce.events` (`ShiftPlanCommitted`; plus `AssociateShiftStarted` and `AssociateShiftEnded`, [ADR 0046](../adr/0046-attendance-events-on-the-integration-topic.md); plus `PathHeadcountSampled` when `PATH_HEADCOUNT_INTERVAL` is set, [ADR 0049](../adr/0049-head-counts-per-process-path.md)), through the transactional outbox | always (`KAFKA_BROKERS` required) | n/a: there is no log-only publisher |
 | Out | own analytics projector | Kafka `warehouse.workforce.analytics` (every domain event), through the outbox | always | n/a |
 | In (sync) | `fulfillment-execution` | `GET /capacity/{capability}` on every `CommitShiftPlan` ([ADR 0014](../adr/0014-installed-capacity-ceiling.md)) | `INSTALLED_CAPACITY_MODE=http` + `FULFILLMENT_EXECUTION_BASE_URL` | binary: `permissive` = **every commit fails with 503** (REST sync edge, out of scope of ADR 0038); Helm chart: `http` against `http://fulfillment-execution.<release namespace>.svc.cluster.local:80` (gap fix D24) |
 | In (sync) | `labor-performance` | `GET /task-types/{taskType}/performance` when `ProposePathPlan` has no caller rate ([ADR 0012](../adr/0012-measured-rate-feed-for-propose-path-plan.md)) | `LABOR_PERFORMANCE_MODE=http` + `LABOR_PERFORMANCE_BASE_URL` (REST rollback) | `kafka-cache`; `permissive` is a boot error |
@@ -44,6 +44,14 @@ edges are therefore live there.
 | **Client** | `github.com/segmentio/kafka-go` |
 | **Adapter** | `internal/adapters/outbound/kafka/publisher.go` |
 | **Consumers** | `wes-work-planning`, into its `LaborPlanObserved` read model, keyed by `path_id`; `warehouse-planning`, whose labor-capacity consumer (group `warehouse-planning-labor-capacity`) registers it as a LABOR capacity constraint |
+
+## Head counts per path
+
+`PathHeadcountSampled` (`com.warehouse.wes.workforce-management.assignment.PathHeadcountSampled`,
+[ADR 0049](../adr/0049-head-counts-per-process-path.md)) is published on the same topic, one message per (site, path),
+keyed `<siteCode>/<pathId>`, only while `PATH_HEADCOUNT_INTERVAL` is set (default `0`). `data` is
+`{site_code, path_id, working_heads, on_break_heads, observed_at, version}`: counts, never an associate id. No sibling
+consumes it yet.
 
 ## The publisher
 

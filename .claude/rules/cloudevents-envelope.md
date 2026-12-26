@@ -35,7 +35,8 @@ Full standard and the fleet's cross-service type catalogue: ADR-0026
 
 Entity segments: `shiftplan` (ShiftPlanCommitted/Proposed, PathUnderstaffed),
 `associate` (AssociateShift*/Break*/Certified), `assignment`
-(LaborAssigned/Reassigned). `ShiftPlanCommitted` is fanned out one message per
+(LaborAssigned/Reassigned, and PathHeadcountSampled,
+ADR-0049). `ShiftPlanCommitted` is fanned out one message per
 `PathPlan` line, each with its own `id`; `subject` = Kafka key =
 `<siteCode>/<shiftId>` (unchanged value; the first segment is the site code,
 formerly the building id, ADR-0035). Exact type strings live in
