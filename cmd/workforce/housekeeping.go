@@ -6,6 +6,8 @@ import (
 	"os"
 	"time"
 
+	"github.com/claudioed/workforce-management/internal/adapters/decodeerr"
+
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/claudioed/workforce-management/internal/adapters/outbound/postgres"
@@ -40,7 +42,7 @@ func envDurationAllowZero(logger *slog.Logger, key string, def time.Duration) ti
 	}
 	d, err := time.ParseDuration(raw)
 	if err != nil || d < 0 {
-		logger.Warn("invalid duration env var, using default", "key", key, "value", raw, "default", def.String(), "error", err)
+		logger.Warn("invalid duration env var, using default", "key", key, "value", raw, "default", def.String(), "error", decodeerr.Describe(err))
 		return def
 	}
 	return d
