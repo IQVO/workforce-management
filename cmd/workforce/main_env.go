@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/claudioed/workforce-management/internal/adapters/decodeerr"
+
 	"github.com/claudioed/workforce-management/internal/composition"
 )
 
@@ -67,7 +69,7 @@ func envFloatOrDefault(key string, def float64) float64 {
 	}
 	f, err := strconv.ParseFloat(v, 64)
 	if err != nil {
-		slog.Error("invalid float env var", "key", key, "error", err)
+		slog.Error("invalid float env var", "key", key, "error", decodeerr.Describe(err))
 		os.Exit(1)
 	}
 	return f

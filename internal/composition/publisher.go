@@ -18,6 +18,8 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/claudioed/workforce-management/internal/adapters/decodeerr"
+
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	outboundkafka "github.com/claudioed/workforce-management/internal/adapters/outbound/kafka"
@@ -94,7 +96,7 @@ func BuildEventPublisher(cfg PublisherConfig, pool *pgxpool.Pool, shiftPlans por
 	// relay drains the outbox.
 	lagGaugeReg, err := postgres.RegisterOutboxLagGauge(pool)
 	if err != nil {
-		logger.Error("failed to register outbox lag gauge", "error", err)
+		logger.Error("failed to register outbox lag gauge", "error", decodeerr.Describe(err))
 	}
 	logger.Info("event publisher configured", "publisher", "kafka", "mode", "outbox",
 		"brokers", cfg.Brokers, "topic", outboundkafka.Topic, "analytics_topic", outboundkafka.AnalyticsTopic,
@@ -104,11 +106,11 @@ func BuildEventPublisher(cfg PublisherConfig, pool *pgxpool.Pool, shiftPlans por
 		Relay:     relay,
 		Close: func() {
 			if err := sink.Close(); err != nil {
-				logger.Error("kafka relay sink close failed", "error", err)
+				logger.Error("kafka relay sink close failed", "error", decodeerr.Describe(err))
 			}
 			if lagGaugeReg != nil {
 				if err := lagGaugeReg.Unregister(); err != nil {
-					logger.Warn("outbox lag gauge unregister failed", "error", err)
+					logger.Warn("outbox lag gauge unregister failed", "error", decodeerr.Describe(err))
 				}
 			}
 		},

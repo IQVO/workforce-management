@@ -37,6 +37,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/claudioed/workforce-management/internal/adapters/decodeerr"
+
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	inbound "github.com/claudioed/workforce-management/internal/adapters/inbound/http"
@@ -61,7 +63,7 @@ var version = ""
 
 func main() {
 	if err := run(context.Background()); err != nil {
-		slog.Error("service exited with error", "error", err)
+		slog.Error("service exited with error", "error", decodeerr.Describe(err))
 		os.Exit(1)
 	}
 }
