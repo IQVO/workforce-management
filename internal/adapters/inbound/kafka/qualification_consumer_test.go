@@ -291,6 +291,23 @@ func TestQualificationConsumer_IgnoresTheWorkRulePolicyEvent(t *testing.T) {
 	}
 }
 
+// The producer's own time off example, on the shared topic: committed past,
+// nothing saved, nothing dead-lettered, no outcome counted.
+func TestQualificationConsumer_IgnoresTheTimeOffEvent(t *testing.T) {
+	s := loadPinnedScheduling(t)
+	examples := s.Components.Messages["TimeOffApproved"].Examples
+	if len(examples) == 0 {
+		t.Fatal("the pinned spec carries no TimeOffApproved example")
+	}
+	h := newQualificationHarness(t)
+	for _, ex := range examples {
+		h.handle(t, s.example(t, "TimeOffApproved", ex.Name))
+	}
+	if h.copy.saves != 0 || len(h.reader.committed) != len(examples) || len(h.dlq.written) != 0 || len(h.observer.outcomes) != 0 {
+		t.Fatalf("saves %d, committed %d of %d, dead-lettered %d, outcomes %v; want 0, all, 0, none", h.copy.saves, len(h.reader.committed), len(examples), len(h.dlq.written), h.observer.outcomes)
+	}
+}
+
 // The producer's own roster examples (a publication, an assignment, a late
 // assignment, a removal) and its coverage gaps, on the shared topic: committed past, nothing saved,
 // nothing dead-lettered, no outcome counted.

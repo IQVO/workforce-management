@@ -130,7 +130,9 @@ for this, so the gate reads a local copy.
    `contracts/pinned.json`. The consumer tests run on its own examples (granted, no-expiry, renewed, revoked) and
    check that the channel address, the two type constants and the required `data` fields equal the producer's.
    `apis/asyncapi.yaml` declares the consumed channel and the two messages. The pin was last refreshed from
-   workforce-scheduling's `develop` at `b8cfa4e`, when it added the adherence event `ScheduleAdherenceMissed` (key
+   workforce-scheduling's `develop` at `da9e0c3`, which added the time off event `TimeOffApproved` (key
+   `<site>/<associate_id>`, example `annual-leave`) to the same topic. This service does not read time off, so the
+   event is ignored on purpose, like the others. Before it the pin followed `b8cfa4e`, when it added the adherence event `ScheduleAdherenceMissed` (key
    `<site>/<scheduled_shift_id>/<associate_id>`, examples `no-show` and `late`) to the same topic and documented the
    attendance events it consumes from this service. Before it the pin followed `df1389d`, when `1860642` added the
    optional `initiated_by` attribution (`agent`, `via`) to `SchedulePublished`, present only when an agent published
@@ -139,7 +141,7 @@ for this, so the gate reads a local copy.
    the same topic, after `548ca9a` added its work-rule policy event (`WorkRulePolicyChanged`, key = the site code),
    and the coverage event `CoverageGapDetected` (key `<site>/<scheduled_shift_id>/<path_id>`) the pin already holds.
    This consumer acts on none of them: they are committed past like the shift events, and a test per producer
-   example (the decoder and the consumer, for the work-rule policy and for the roster events) and one over the
+   example (the decoder and the consumer, for the work-rule policy, the roster and the time off events) and one over the
    whole channel (a new message has to be consumed or named as ignored) keep that a decision, not an accident.
 
 ## The strangler window and the exit criteria of the 410
