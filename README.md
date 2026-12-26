@@ -176,6 +176,7 @@ Env vars:
 | `MIGRATIONS_PATH` | no | `migrations` | path to golang-migrate SQL files |
 | `MIGRATIONS_DATABASE_URL` | no | `DATABASE_URL` | direct (non-PgBouncer) connection string used ONLY by the boot-time golang-migrate step ([ADR-0025](docs/docs/adr/0025-migrations-direct-postgres-connection.md)); the request pool always uses `DATABASE_URL` |
 | `MAX_HOURS_PER_SHIFT` | no | `8` | the configured max-hours-per-shift cap |
+| `PATH_HEADCOUNT_INTERVAL` | no | `0` (off) | how often head counts per process path are published as `PathHeadcountSampled` on `warehouse.workforce.events` ([ADR 0049](docs/docs/adr/0049-head-counts-per-process-path.md)); counts only; chart `config.pathHeadcountInterval` |
 | `HOUSEKEEPING_INTERVAL` | no | `1h` | how often the housekeeping sweeper runs ([ADR-0028](docs/docs/adr/0028-housekeeping-sweeper-idempotency-keys-and-outbox.md)); `0` disables it |
 | `IDEMPOTENCY_KEY_TTL` | no | `24h` | how long an `idempotency_keys` row is kept; `0` keeps them forever. The replay read refuses rows past the same 24 h default window at read time ([ADR 0044](docs/docs/adr/0044-idempotency-replay-classes.md) addendum) |
 | `OUTBOX_RETENTION` | no | `168h` | how long a PUBLISHED `outbox_events` row is kept; `0` keeps them forever |

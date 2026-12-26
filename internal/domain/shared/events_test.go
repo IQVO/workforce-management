@@ -206,3 +206,13 @@ func TestAllEvents_ImplementDomainEvent(t *testing.T) {
 		}
 	}
 }
+
+func TestNewPathHeadcountSampled(t *testing.T) {
+	e := NewPathHeadcountSampled(fixedTime, "WH1", "PACK", 3, 1, 2)
+	if e.EventName() != "PathHeadcountSampled" || !e.OccurredAt().Equal(fixedTime) {
+		t.Fatalf("unexpected event: %q at %v", e.EventName(), e.OccurredAt())
+	}
+	if e.SiteCode != "WH1" || e.PathId != "PACK" || e.WorkingHeads != 3 || e.OnBreakHeads != 1 || e.Version != 2 {
+		t.Fatalf("unexpected payload: %+v", e)
+	}
+}

@@ -14,6 +14,12 @@ type AssociateId string
 // PathId identifies a process path (e.g. "pack", "pick", "stow").
 type PathId string
 
+// Canonical is the fleet's join form of a path id (trimmed, upper case), used
+// where a path id leaves this context as a key another context joins on.
+func (p PathId) Canonical() PathId {
+	return PathId(strings.ToUpper(strings.TrimSpace(string(p))))
+}
+
 // Certification is a named qualification an associate can hold (e.g. "pack",
 // "hazmat", "pick"). An associate untrained on a path cannot be assigned to
 // it.

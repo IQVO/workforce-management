@@ -76,3 +76,9 @@ func TestNewCertification(t *testing.T) {
 		})
 	}
 }
+
+func TestPathId_Canonical(t *testing.T) {
+	if got := PathId(" pick-zone-a ").Canonical(); got != "PICK-ZONE-A" {
+		t.Fatalf("Canonical = %q, want PICK-ZONE-A", got)
+	}
+}

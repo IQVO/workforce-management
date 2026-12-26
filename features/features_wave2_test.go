@@ -22,6 +22,7 @@ import (
 	inboundhttp "github.com/claudioed/workforce-management/internal/adapters/inbound/http"
 	"github.com/claudioed/workforce-management/internal/adapters/outbound/memory"
 	"github.com/claudioed/workforce-management/internal/application/ports"
+	"github.com/claudioed/workforce-management/internal/application/usecases"
 	"github.com/claudioed/workforce-management/internal/domain/shared"
 )
 
@@ -34,6 +35,9 @@ type harness struct {
 	// requirements is the local copy of warehouse-planning's labour plan
 	// (ADR 0043) the scenarios seed, as the consumer would.
 	requirements *memory.LabourRequirementRepo
+	// sampler runs one head count sampling pass (ADR 0049), as the
+	// scheduled adapter would.
+	sampler *usecases.SamplePathHeadcount
 }
 
 // recordingPublisher forwards to the production-shaped log publisher and

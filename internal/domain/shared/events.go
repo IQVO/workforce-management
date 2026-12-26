@@ -234,3 +234,24 @@ func (e AssociateShiftEnded) AtSite(siteCode SiteCode) AssociateShiftEnded {
 	e.SiteCode = siteCode
 	return e
 }
+
+// PathHeadcountSampled is a snapshot of how many people one site has on one
+// path at one instant (ADR 0049). It carries counts only, never an associate.
+type PathHeadcountSampled struct {
+	baseEvent
+	SiteCode     SiteCode
+	PathId       PathId
+	WorkingHeads int
+	OnBreakHeads int
+	// Version grows by one per sample of the same (site, path); a consumer
+	// applies only a greater one.
+	Version int64
+}
+
+// EventName implements DomainEvent.
+func (PathHeadcountSampled) EventName() string { return "PathHeadcountSampled" }
+
+// NewPathHeadcountSampled constructs a PathHeadcountSampled event.
+func NewPathHeadcountSampled(at time.Time, site SiteCode, pathId PathId, working, onBreak int, version int64) PathHeadcountSampled {
+	return PathHeadcountSampled{baseEvent{at}, site, pathId, working, onBreak, version}
+}

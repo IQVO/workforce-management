@@ -99,6 +99,7 @@ the shape.
 | `com.warehouse.wes.workforce-management.associate.AssociateCertified` | — | yes | associate id |
 | `com.warehouse.wes.workforce-management.assignment.LaborAssigned` | — | yes | associate id |
 | `com.warehouse.wes.workforce-management.assignment.LaborReassigned` | — | yes | associate id |
+| `com.warehouse.wes.workforce-management.assignment.PathHeadcountSampled` (added by ADR 0049) | yes (one per site and path) | — | `<siteCode>/<pathId>` |
 
 **ShiftPlanCommitted fan-out.** The fan-out (ADR 0004) is kept: N path lines
 produce N integration messages. Each line message gets its **own** unique

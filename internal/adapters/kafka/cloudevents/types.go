@@ -22,6 +22,7 @@ const (
 	TypeAssociateCertified    = "com.warehouse.wes.workforce-management.associate.AssociateCertified"
 	TypeLaborAssigned         = "com.warehouse.wes.workforce-management.assignment.LaborAssigned"
 	TypeLaborReassigned       = "com.warehouse.wes.workforce-management.assignment.LaborReassigned"
+	TypePathHeadcountSampled  = "com.warehouse.wes.workforce-management.assignment.PathHeadcountSampled"
 )
 
 // Full CloudEvents `type` strings this service CONSUMES from other bounded
