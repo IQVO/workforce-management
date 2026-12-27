@@ -37,7 +37,8 @@ Durations use Go syntax (`500ms`, `30s`, `1h`, `168h`).
 | `MIGRATIONS_DATABASE_URL` | value of `DATABASE_URL` | no | Direct, non-pooled DSN used only by the golang-migrate step. golang-migrate takes a session-scoped `pg_advisory_lock`, which PgBouncer transaction pooling cannot hold ([ADR 0025](../adr/0025-migrations-direct-postgres-connection.md)). | `cmd/workforce/main.go` (`envSettingsFromEnv`) |
 | `MIGRATIONS_PATH` | `migrations` | no | Directory of the OLTP SQL migrations, relative to the working directory. They are applied on every start. | `cmd/workforce/main.go` |
 | `HTTP_ADDR` | `:8080` | no | Listen address of the REST API, `/healthz` and `/readyz`. | `cmd/workforce/main.go` |
-| `MAX_HOURS_PER_SHIFT` | `8.0` | no | Per-associate shift-hours ceiling enforced by `CommitShiftPlan`, `AssignLabor` and `EndAssociateShift`. Not a number: exit 1. | `cmd/workforce/main.go` |
+| `MAX_HOURS_PER_SHIFT` | `8.0` | no | **Fallback** per-shift hours cap of `CommitShiftPlan`, `AssignLabor` and `EndAssociateShift` ([ADR 0051](../adr/0051-site-work-rule-policy-copy-max-hours-fallback.md)): it decides for a site with no work-rule policy from workforce-scheduling and for an associate with no `siteCode`. When this context holds a policy for the site, the policy decides, even when it is larger. Not a number: exit 1. | `cmd/workforce/main.go` |
+| `WORK_RULE_CONSUMER_GROUP` | unset (consumer off) | no | Stable consumer group of the work-rule consumer on `warehouse.workforce-scheduling.events` (`WorkRulePolicyChanged` only; poison to `warehouse.workforce-scheduling.events.dlq`): a group of its own, not the qualification group. Unset = no consumer and `MAX_HOURS_PER_SHIFT` is the only cap. Chart `workRule.consumerGroup`, empty by default. | `cmd/workforce/config.go` (`loadBootConfig`) |
 | `EVENT_PUBLISHER` | unset (means `kafka`) | no | Kept only because the chart and warehouse-infra set it. Unset and `kafka` are accepted: each event goes into `outbox_events` in the use case's transaction (two rows: integration and analytics topic) and this process's outbox relay, which is always on, forwards them ([ADR 0016](../adr/0016-transactional-outbox.md)). `log` stops the boot with `EVENT_PUBLISHER=log is not supported: this context publishes to real Kafka`; any other value with `unknown EVENT_PUBLISHER`. | `internal/composition/config.go` (`CheckEventPublisher`), `internal/composition/publisher.go` |
 | `KAFKA_BROKERS` | none | **yes** | Comma-separated bootstrap brokers for the outbox relay, the catalogue and labor-performance consumers and `/readyz`. Unset or blank: `KAFKA_BROKERS is required: this context runs on real Kafka`. | `cmd/workforce/config.go` (`loadBootConfig`) |
 | `OUTBOX_RELAY_INTERVAL` | `1s` | no | Poll interval of the outbox relay. | `cmd/workforce/main.go` |
@@ -76,7 +77,7 @@ there is no in-memory repository set. Its events go into `outbox_events`; only
 | `DATABASE_URL` | none | **yes** | Postgres DSN; the process migrates and then opens a pgxpool on the same OLTP database as `cmd/workforce`. Unset: `DATABASE_URL is required: this context runs on real Postgres`. | `cmd/mcp/main.go` (`loadBootConfig`) |
 | `MIGRATIONS_DATABASE_URL` | value of `DATABASE_URL` | no | Direct DSN for the migration step, as in `cmd/workforce`. | `cmd/mcp/main.go` |
 | `MIGRATIONS_PATH` | `migrations` | no | OLTP migrations directory. This binary also migrates on start. | `cmd/mcp/main.go` |
-| `MAX_HOURS_PER_SHIFT` | `8.0` | no | Same ceiling for the `assign_labor` tool. Not a number: exit 1. | `cmd/mcp/main.go` |
+| `MAX_HOURS_PER_SHIFT` | `8.0` | no | The same **fallback** cap for the `assign_labor` tool: the site's work-rule policy (read from the shared database, never consumed here) decides first ([ADR 0051](../adr/0051-site-work-rule-policy-copy-max-hours-fallback.md)). Not a number: exit 1. | `cmd/mcp/main.go` |
 | `EVENT_PUBLISHER` | unset (means `kafka`) | no | Same rule as `cmd/workforce`: unset or `kafka`; `log` and anything else stop the boot. | `internal/composition/config.go` |
 | `KAFKA_BROKERS` | none | **yes** | Same meaning as in `cmd/workforce`: the catalogue consumer and the outbox publisher need it. Unset: `KAFKA_BROKERS is required: this context runs on real Kafka`. | `cmd/mcp/main.go` (`loadBootConfig`) |
 | `PATH_CATALOGUE_SOURCE` | unset (means `kafka`) | no | Same catalogue as `cmd/workforce` (replayed from Kafka), so MCP path ids are validated exactly like REST ones. `file` stops the boot. | `internal/composition/config.go` |
@@ -165,7 +166,8 @@ stay allowed); and, with `analytics.enabled`, without an analytical DSN source o
 | `HTTP_ADDR` | `config.httpAddr` | `:8080` |
 | `EVENT_PUBLISHER` | `config.eventPublisher` | `kafka` (the only accepted value) |
 | `MIGRATIONS_PATH` | `config.migrationsPath` | `migrations` |
-| `MAX_HOURS_PER_SHIFT` | `config.maxHoursPerShift` | `8.0` |
+| `MAX_HOURS_PER_SHIFT` | `config.maxHoursPerShift` | `8.0` (the fallback cap, ADR 0051) |
+| `WORK_RULE_CONSUMER_GROUP` | `workRule.consumerGroup` | empty (consumer off; api only) |
 | `OUTBOX_RELAY_INTERVAL` | `config.outboxRelayInterval` | `1s` |
 | `OUTBOX_MAX_ATTEMPTS` | `config.outboxMaxAttempts` | `20` |
 | `HOUSEKEEPING_INTERVAL` | `config.housekeepingInterval` | `1h` |

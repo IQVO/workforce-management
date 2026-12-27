@@ -19,7 +19,9 @@ type envSettings struct {
 	migrationsDatabaseURL string
 	httpAddr              string
 	migrationsPath        string
-	maxHoursPerShift      float64
+	// maxHoursPerShift is MAX_HOURS_PER_SHIFT, the FALLBACK hours cap (ADR 0051):
+	// the site's work-rule policy decides first when this context holds one.
+	maxHoursPerShift float64
 }
 
 // envSettingsFromEnv reads the optional configuration; see openPostgresPool

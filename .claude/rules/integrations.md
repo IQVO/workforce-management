@@ -114,6 +114,17 @@ runs it; cmd/mcp and cmd/a2a read the copy through the AssignLabor gate. Its
 contract is the pinned copy of workforce-scheduling's AsyncAPI
 (`internal/adapters/inbound/kafka/testdata/workforce-scheduling.asyncapi.yaml`).
 
+The same topic feeds a second durable consumer on a group of its own
+(`inbound/kafka.WorkRuleConsumer`, ADR 0051): `WORK_RULE_CONSUMER_GROUP` (OPTIONAL,
+unset = off; chart `workRule.consumerGroup`, empty by default), only
+`WorkRulePolicyChanged` acted on, claim on the CloudEvents id
+(`work_rule_consumed_events`) + version-guarded upsert of `site_work_rule_policy`
+(highest version per site, the site byte for byte) in one unit of work; poison
+includes a `max_shift_minutes` outside the producer's 60..960. The per-shift hours
+cap of `AssignLabor`, `EndAssociateShift` and `CommitShiftPlan` comes from that copy
+when it holds the site (even when larger), else from `MAX_HOURS_PER_SHIFT`, the
+fallback (`usecases.WorkRuleCap`). cmd/mcp and cmd/a2a only read the copy.
+
 - **Topic**: `warehouse.workforce.events`. **Broker**: `KAFKA_BROKERS`
   (REQUIRED, no default: the service does not boot without it, ADR-0038; the
   fleet's shared broker in the `warehouse-infra` kind cluster, or this repo's

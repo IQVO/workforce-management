@@ -67,6 +67,14 @@ sampled="$(render --set config.pathHeadcountInterval=1m --show-only templates/co
 grep -q '^  PATH_HEADCOUNT_INTERVAL: "1m"' <<<"$sampled" || fail "config.pathHeadcountInterval does not reach PATH_HEADCOUNT_INTERVAL"
 qualified="$(render --set qualification.consumerGroup=g-qual --show-only templates/deployment.yaml)"
 [[ "$(env_value "$qualified" QUALIFICATION_CONSUMER_GROUP)" == "g-qual" ]] || fail "qualification.consumerGroup does not reach QUALIFICATION_CONSUMER_GROUP"
+# ADR 0051: the api's work-rule consumer is OFF by default too, on a group of its
+# own, and MAX_HOURS_PER_SHIFT keeps rendering as the fallback.
+[[ "$(grep -A1 'name: WORK_RULE_CONSUMER_GROUP$' <<<"$api_deployment" | grep -c 'value: ""')" == "1" ]] || fail "WORK_RULE_CONSUMER_GROUP must render empty (consumer off) by default"
+grep -q '^  WORK_RULE_CONSUMER_GROUP: ""' <<<"$configmap" || fail "the ConfigMap must carry an empty WORK_RULE_CONSUMER_GROUP by default"
+ruled="$(render --set workRule.consumerGroup=g-rules --show-only templates/deployment.yaml)"
+[[ "$(env_value "$ruled" WORK_RULE_CONSUMER_GROUP)" == "g-rules" ]] || fail "workRule.consumerGroup does not reach WORK_RULE_CONSUMER_GROUP"
+[[ "$(env_value "$ruled" QUALIFICATION_CONSUMER_GROUP)" == "" ]] || fail "setting workRule.consumerGroup must not set the qualification group"
+[[ "$(env_value "$api_deployment" MAX_HOURS_PER_SHIFT)" == "8.0" ]] || fail "MAX_HOURS_PER_SHIFT stays rendered as the fallback"
 grep -A4 'name: DATABASE_URL$' <<<"$api_deployment" | grep -q 'secretKeyRef:' || fail "DATABASE_URL must come from a Secret (secretKeyRef)"
 if grep -qE '^  (MIGRATIONS_)?DATABASE_URL:' <<<"$configmap"; then fail "a DSN must never land in the ConfigMap"; fi
 # warehouse-infra still passes the pre-ADR-0038 switch kafka.enabled=true: it must keep rendering.
@@ -179,6 +187,7 @@ done
 for dep in "$mcp_dep" "$a2a_dep"; do
   if grep -q 'LABOUR_PLAN_CONSUMER_GROUP' <<<"$dep"; then fail "only the api Deployment may carry LABOUR_PLAN_CONSUMER_GROUP"; fi
   if grep -q 'QUALIFICATION_CONSUMER_GROUP' <<<"$dep"; then fail "only the api Deployment may carry QUALIFICATION_CONSUMER_GROUP"; fi
+  if grep -q 'WORK_RULE_CONSUMER_GROUP' <<<"$dep"; then fail "only the api Deployment may carry WORK_RULE_CONSUMER_GROUP"; fi
 done
 # Every variable cmd/a2a's boot config names as REQUIRED is rendered, derived
 # from the Go source so a new mandatory variable fails until the chart has it.

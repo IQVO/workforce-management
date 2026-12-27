@@ -50,4 +50,9 @@ const (
 	// types the qualification consumer acts on.
 	TypeQualificationGranted = "com.warehouse.wms.workforce-scheduling.associate.QualificationGranted"
 	TypeQualificationRevoked = "com.warehouse.wms.workforce-scheduling.associate.QualificationRevoked"
+	// TypeWorkRulePolicyChanged is workforce-scheduling's work-rule policy of
+	// a site (its ADR 0012, consumed here by ADR 0051): subject and Kafka key =
+	// the site code. The producer's entity segment is one word, workrulepolicy.
+	// It is the only type the work-rule consumer acts on.
+	TypeWorkRulePolicyChanged = "com.warehouse.wms.workforce-scheduling.workrulepolicy.WorkRulePolicyChanged"
 )

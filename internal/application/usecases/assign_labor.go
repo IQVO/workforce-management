@@ -36,11 +36,17 @@ import (
 // interim limit: the producer's days are the site's local dates and this gate has
 // neither the shift's date nor the site's zone yet, see ADR 0047).
 type AssignLabor struct {
-	Associates       ports.AssociateRepo
-	Assignments      ports.AssignmentRepo
-	Events           ports.EventPublisher
-	Clock            ports.Clock
+	Associates  ports.AssociateRepo
+	Assignments ports.AssignmentRepo
+	Events      ports.EventPublisher
+	Clock       ports.Clock
+	// MaxHoursPerShift is the FALLBACK hours cap (the MAX_HOURS_PER_SHIFT
+	// environment limit): it applies when WorkRules holds no policy for the
+	// associate's site, and to an associate with no site (ADR 0051).
 	MaxHoursPerShift float64
+	// WorkRules resolves the cap from the site's work-rule policy copy first
+	// (ADR 0051). Optional: nil keeps MaxHoursPerShift as the only source.
+	WorkRules *WorkRuleCap
 	// Catalogue normalises the required-certification name through the
 	// path's canonical family (ADR-0013). Optional: nil keeps the raw
 	// pathId-as-certification convention, which is the in-memory test
@@ -123,7 +129,11 @@ func (uc *AssignLabor) ExecuteInitiatedBy(ctx context.Context, associateId share
 	shiftChanged := false
 	if newHistory := la.History(); len(newHistory) > priorHistoryLen {
 		closed := newHistory[len(newHistory)-1]
-		if err := shift.LogHours(closed.Hours(now), uc.MaxHoursPerShift); err != nil {
+		limit, err := uc.WorkRules.Hours(ctx, shift.SiteCode(), uc.MaxHoursPerShift)
+		if err != nil {
+			return nil, err
+		}
+		if err := shift.LogHours(closed.Hours(now), limit); err != nil {
 			return nil, err
 		}
 		shiftChanged = true

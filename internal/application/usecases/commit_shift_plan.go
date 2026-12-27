@@ -44,8 +44,14 @@ type CommitShiftPlan struct {
 	// it requires (ADR-0013). Required: a nil Catalogue fails every
 	// commit with ErrCommitShiftPlanNoCatalogue rather than guessing a
 	// capability.
-	Catalogue        ports.PathCatalogue
+	Catalogue ports.PathCatalogue
+	// MaxHoursPerShift is the FALLBACK hours cap (the MAX_HOURS_PER_SHIFT
+	// environment limit): it applies when WorkRules holds no policy for the
+	// plan's site (the plan key, ADR 0035) (ADR 0051).
 	MaxHoursPerShift float64
+	// WorkRules resolves the cap from the site's work-rule policy copy first
+	// (ADR 0051). Optional: nil keeps MaxHoursPerShift as the only source.
+	WorkRules *WorkRuleCap
 	// UnitOfWork brackets Save + Publish atomically (ADR 0016); nil = none.
 	// The integration publisher re-reads the saved plan while encoding, so
 	// the Publish MUST run inside the same scope as the Save.
@@ -82,7 +88,11 @@ func (uc *CommitShiftPlan) Execute(ctx context.Context, buildingId, shiftId stri
 		installedCapacity[line.PathId] = capacity
 	}
 
-	sp, err := shiftplan.CommitShiftPlan(buildingId, shiftId, lines, installedStations, installedCapacity, uc.MaxHoursPerShift, uc.Clock.Now())
+	limit, err := uc.WorkRules.Hours(ctx, shared.SiteCode(buildingId), uc.MaxHoursPerShift)
+	if err != nil {
+		return nil, err
+	}
+	sp, err := shiftplan.CommitShiftPlan(buildingId, shiftId, lines, installedStations, installedCapacity, limit, uc.Clock.Now())
 	if err != nil {
 		return nil, err
 	}

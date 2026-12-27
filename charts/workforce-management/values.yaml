@@ -179,6 +179,11 @@ config:
   # the binaries read EVENT_PUBLISHER.
   eventPublisher: "kafka"
   migrationsPath: "migrations"
+  # MAX_HOURS_PER_SHIFT is the FALLBACK per-shift hours cap (ADR 0051): it
+  # applies to a site with no work-rule policy from workforce-scheduling and to an
+  # associate with no siteCode. When this context holds a policy for the site, the
+  # policy decides, even when it is larger than this value. Never delete it: an
+  # associate with no siteCode can only use the fallback.
   maxHoursPerShift: "8.0"
   # OUTBOX_RELAY_INTERVAL: how long the outbox relay sleeps after a pass that
   # found nothing to publish (Go duration, ADR-0016).
@@ -274,6 +279,19 @@ labourPlan:
 # read the copy and never consume). Unlike labourPlan.consumerGroup, an empty
 # value is valid.
 qualification:
+  consumerGroup: ""
+
+# The api's work-rule consumer (ADR 0051): it keeps site_work_rule_policy, the
+# local copy of workforce-scheduling's WorkRulePolicyChanged (the longest shift of
+# a site), on a STABLE, shared Kafka consumer group OF ITS OWN, on the same topic
+# the qualification consumer reads. OFF by default: empty means the consumer is
+# not started and MAX_HOURS_PER_SHIFT (config.maxHoursPerShift) is the only hours
+# cap. Set a group id (e.g. workforce-management-work-rules) only after
+# workforce-scheduling's topic warehouse.workforce-scheduling.events exists, and
+# publish the policies BEFORE relying on them: a site with no policy keeps the
+# fallback. Rendered as WORK_RULE_CONSUMER_GROUP into the api Deployment only
+# (cmd/mcp and cmd/a2a read the copy and never consume). An empty value is valid.
+workRule:
   consumerGroup: ""
 
 # OpenTelemetry. Traces and metrics are PUSHED over OTLP/gRPC to a Collector;
