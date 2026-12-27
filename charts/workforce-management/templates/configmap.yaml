@@ -34,3 +34,6 @@ data:
   LABOUR_PLAN_CONSUMER_GROUP: {{ .Values.labourPlan.consumerGroup | quote }}
   # QUALIFICATION_CONSUMER_GROUP is optional (ADR 0047): empty = the consumer is off.
   QUALIFICATION_CONSUMER_GROUP: {{ .Values.qualification.consumerGroup | default "" | quote }}
+  # WORK_RULE_CONSUMER_GROUP is optional (ADR 0051): empty = the consumer is off and
+  # MAX_HOURS_PER_SHIFT is the only hours cap.
+  WORK_RULE_CONSUMER_GROUP: {{ .Values.workRule.consumerGroup | default "" | quote }}

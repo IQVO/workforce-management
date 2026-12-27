@@ -33,5 +33,5 @@ func TestStartQualificationConsumerIsOffWithoutAGroup(t *testing.T) {
 		t.Fatalf("consumer %v, cancel nil %v; want no consumer and a no-op cancel", consumer, cancel == nil)
 	}
 	cancel()
-	consumerStopper(func() {}, nil, func() {}, nil, func() {}, nil, cancel, consumer)()
+	consumerStopper(func() {}, nil, func() {}, nil, func() {}, nil, cancel, consumer, func() {}, nil)()
 }

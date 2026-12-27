@@ -117,6 +117,10 @@ spec:
             # optional, empty = the consumer is off; only this api runs it.
             - name: QUALIFICATION_CONSUMER_GROUP
               value: {{ .Values.qualification.consumerGroup | default "" | quote }}
+            # The work-rule consumer's stable, shared group (ADR 0051): a group of
+            # its own, optional, empty = the consumer is off; only this api runs it.
+            - name: WORK_RULE_CONSUMER_GROUP
+              value: {{ .Values.workRule.consumerGroup | default "" | quote }}
             {{- if .Values.otel.enabled }}
             - name: OTEL_EXPORTER_OTLP_ENDPOINT
               value: {{ .Values.otel.endpoint | quote }}
