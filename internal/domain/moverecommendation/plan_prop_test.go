@@ -12,7 +12,7 @@ import (
 // Whatever the projections, proposals never take a donor below its requirement
 // or floor, never give a receiver more than it needs, and never exceed the
 // eligible people.
-func TestPlanNeverOvercommits(t *testing.T) {
+func TestPropPlanNeverOvercommits(t *testing.T) {
 	rapid.Check(t, func(t *rapid.T) {
 		eligible := rapid.IntRange(0, 5).Draw(t, "eligible")
 		paths := drawPaths(t)

@@ -37,6 +37,12 @@ type bootConfig struct {
 	// consumer is not started and the AssignLabor gate reads an empty copy, so a
 	// release can ship before the topic and the group exist.
 	qualificationGroup string
+	// workRuleGroup is WORK_RULE_CONSUMER_GROUP: the stable, shared group of the
+	// work-rule consumer (ADR 0051), a group of its own on the topic the
+	// qualification consumer also reads. OPTIONAL: unset means the consumer is not
+	// started and MAX_HOURS_PER_SHIFT is the only hours cap, so a release can ship
+	// before the topic and the group exist.
+	workRuleGroup string
 	// moveRecommendations is MOVE_RECOMMENDATIONS_ENABLED (ADR 0049), default
 	// false.
 	moveRecommendations bool
@@ -74,6 +80,7 @@ func loadBootConfig() (bootConfig, error) {
 		laborBaseURL:       os.Getenv("LABOR_PERFORMANCE_BASE_URL"),
 		labourPlanGroup:    strings.TrimSpace(os.Getenv("LABOUR_PLAN_CONSUMER_GROUP")),
 		qualificationGroup: strings.TrimSpace(os.Getenv("QUALIFICATION_CONSUMER_GROUP")),
+		workRuleGroup:      strings.TrimSpace(os.Getenv("WORK_RULE_CONSUMER_GROUP")),
 	}
 	var errs []error
 	if v := strings.TrimSpace(os.Getenv("MOVE_RECOMMENDATIONS_ENABLED")); v != "" {

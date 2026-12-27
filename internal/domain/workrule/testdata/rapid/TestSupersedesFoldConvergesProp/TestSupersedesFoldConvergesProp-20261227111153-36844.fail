@@ -1,0 +1,13 @@
+# 2026/12/27 11:11:53.176949 [TestSupersedesFoldConvergesProp] [rapid] draw versions: []int{2, 1}
+# 2026/12/27 11:11:53.176955 [TestSupersedesFoldConvergesProp] held {Site:WH1 MaxShiftMinutes:61 Version:1}, want the highest version 2
+# 
+v0.4.8#10420871961741546611
+0x0
+0x0
+0x0
+0x1
+0x5555555555555
+0x0
+0x0
+0x0
+0x0

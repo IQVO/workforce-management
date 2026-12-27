@@ -96,8 +96,12 @@ type repos struct {
 	// events (ADR 0047). This binary only READS it, for the AssignLabor gate:
 	// cmd/workforce runs the consumer that writes it.
 	qualifications ports.QualificationCopy
-	pool           *pgxpool.Pool
-	uow            ports.UnitOfWork
+	// workRules is the local copy of workforce-scheduling's work-rule policy
+	// (ADR 0051). This binary only READS it, to resolve the per-shift hours cap:
+	// cmd/workforce runs the consumer that writes it.
+	workRules ports.WorkRulePolicyCopy
+	pool      *pgxpool.Pool
+	uow       ports.UnitOfWork
 }
 
 // bootConfig is the mandatory configuration of cmd/mcp: real Postgres and
@@ -171,6 +175,7 @@ func newRepos(ctx context.Context, logger *slog.Logger, databaseURL, migrationsD
 		assignments:        postgres.NewAssignmentRepo(pool),
 		labourRequirements: postgres.NewLabourRequirementRepo(pool),
 		qualifications:     postgres.NewQualificationRepo(pool),
+		workRules:          postgres.NewWorkRulePolicyRepo(pool),
 		pool:               pool,
 		uow:                postgres.NewUnitOfWork(pool),
 	}, func() { pool.Close() }, nil
@@ -219,6 +224,22 @@ func newQualificationObserver(logger *slog.Logger) ports.QualificationObserver {
 	return observer
 }
 
+// newWorkRuleCap wires the SAME work-rule cap resolver and counters cmd/workforce
+// gives its HTTP-triggered AssignLabor (ADR 0051), so the hours cap of an
+// agent-triggered assignment comes from the same site policy copy, with
+// MAX_HOURS_PER_SHIFT as the fallback, and is counted on the identical
+// instrument. Errors are non-fatal: a nil observer means "not observed".
+func newWorkRuleCap(r repos, logger *slog.Logger) *usecases.WorkRuleCap {
+	var observer ports.WorkRuleObserver
+	o, err := telemetry.NewWorkRuleObserver()
+	if err != nil {
+		logger.Warn("work-rule metrics unavailable; the hours cap will run without them", "error", decodeerr.Describe(err))
+	} else {
+		observer = o
+	}
+	return &usecases.WorkRuleCap{Policies: r.workRules, Observer: observer}
+}
+
 // buildDeps wires the MCP adapter's use cases with the SAME publisher, clock,
 // UnitOfWork and catalogue the HTTP service gives them: GetStaffingGap and
 // ProposePathPlan (read) and AssignLabor (write). AssignLabor also gets the
@@ -229,7 +250,7 @@ func buildDeps(r repos, publisher ports.EventPublisher, catalogue ports.PathCata
 	return inboundmcp.Deps{
 		GetStaffingGap:  &usecases.GetStaffingGap{ShiftPlans: r.shiftPlans, Assignments: r.assignments, Events: publisher, Clock: sysClock, UnitOfWork: r.uow},
 		ProposePathPlan: &usecases.ProposePathPlan{Events: publisher, Clock: sysClock, UnitOfWork: r.uow, Requirements: r.labourRequirements},
-		AssignLabor:     &usecases.AssignLabor{Associates: r.associates, Assignments: r.assignments, Events: publisher, Clock: sysClock, MaxHoursPerShift: maxHoursPerShift, Catalogue: catalogue, Qualifications: r.qualifications, QualificationObserver: newQualificationObserver(logger), Metrics: newLaborMetrics(logger), UnitOfWork: r.uow},
+		AssignLabor:     &usecases.AssignLabor{Associates: r.associates, Assignments: r.assignments, Events: publisher, Clock: sysClock, MaxHoursPerShift: maxHoursPerShift, WorkRules: newWorkRuleCap(r, logger), Catalogue: catalogue, Qualifications: r.qualifications, QualificationObserver: newQualificationObserver(logger), Metrics: newLaborMetrics(logger), UnitOfWork: r.uow},
 		Catalogue:       catalogue,
 	}
 }
@@ -284,6 +305,8 @@ func run() error {
 	// split. Falls back to databaseURL when unset.
 	migrationsDatabaseURL := envOrDefault("MIGRATIONS_DATABASE_URL", databaseURL)
 	migrationsPath := envOrDefault("MIGRATIONS_PATH", "migrations")
+	// MAX_HOURS_PER_SHIFT is the FALLBACK hours cap (ADR 0051): the site's
+	// work-rule policy decides first when the shared database holds one.
 	maxHoursPerShift := envFloatOrDefault("MAX_HOURS_PER_SHIFT", 8.0)
 
 	// The process-path catalogue is boot-time-required here exactly as in

@@ -27,7 +27,7 @@ func TestStartQualificationConsumerJoinsTheQualificationGroup(t *testing.T) {
 // into a pool that is about to close.
 func TestConsumerStopperCancelsEveryConsumerIncludingQualification(t *testing.T) {
 	var catalogue, rate, labour, qualification int
-	consumerStopper(func() { catalogue++ }, nil, func() { rate++ }, nil, func() { labour++ }, nil, func() { qualification++ }, nil)()
+	consumerStopper(func() { catalogue++ }, nil, func() { rate++ }, nil, func() { labour++ }, nil, func() { qualification++ }, nil, func() {}, nil)()
 	if catalogue != 1 || rate != 1 || labour != 1 || qualification != 1 {
 		t.Fatalf("cancels catalogue=%d rate=%d labour=%d qualification=%d, want 1 each", catalogue, rate, labour, qualification)
 	}

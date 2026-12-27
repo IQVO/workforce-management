@@ -8,11 +8,10 @@ package kafka
 // (testdata/workforce-scheduling.asyncapi.yaml, registered in
 // contracts/pinned.json; the pinned-contracts CI job fails when the copy drifts
 // from IQVO/workforce-scheduling@develop). Provenance: copied verbatim from
-// IQVO/workforce-scheduling develop at b8cfa4e. Since the previous pin the producer
-// added the adherence event ScheduleAdherenceMissed (examples no-show and late) to
-// the same topic, and now documents the attendance events it consumes; the roster,
-// work-rule policy, coverage and adherence events on the topic are not acted on
-// here and are ignored like the shift events.
+// IQVO/workforce-scheduling develop at 2630196. Two consumers read the topic, each
+// on its own group: QualificationConsumer (ADR 0047) acts on the two qualification
+// types and WorkRuleConsumer (ADR 0051) on WorkRulePolicyChanged; each commits past
+// the rest, which the guard at the end of this file names message by message.
 // The producer's file is AsyncAPI 3.0:
 // channel messages and operations, examples under components.messages.
 //

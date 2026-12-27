@@ -14,6 +14,8 @@
 //	KAFKA_BROKERS               REQUIRED. Comma-separated brokers
 //	LABOUR_PLAN_CONSUMER_GROUP  REQUIRED. Stable group of the labour-plan consumer (ADR 0043)
 //	QUALIFICATION_CONSUMER_GROUP  optional. Stable group of the qualification consumer (ADR 0047); unset = consumer off
+//	WORK_RULE_CONSUMER_GROUP    optional. Stable group of the work-rule consumer (ADR 0051); unset = consumer off
+//	MAX_HOURS_PER_SHIFT         FALLBACK hours cap (default 8): used for a site with no work-rule policy and for an associate with no site
 //	MIGRATIONS_DATABASE_URL     direct DSN for the boot migrations (default DATABASE_URL)
 //	EVENT_PUBLISHER             kafka (default). log is REJECTED at boot
 //	PATH_CATALOGUE_SOURCE       kafka (default). file is REJECTED at boot
@@ -150,7 +152,6 @@ func run(ctx context.Context) error {
 		return err
 	}
 	defer closeRepos()
-	sysClock := clock.System{}
 
 	rateConsumerCtx, cancelRateConsumer := context.WithCancel(context.Background())
 	defer cancelRateConsumer()
@@ -159,10 +160,11 @@ func run(ctx context.Context) error {
 		return err
 	}
 	logTopics(logger, cfg)
-	// One observer for the gate, the move recommender and the consumer.
-	qualificationObserver, qualification, cancelQualification := wireQualifications(cfg, pool, repos, logger)
-	defer cancelQualification()
-	labourPlan, cancelLabourPlan, moves := startLabourPlanConsumer(cfg, pool, repos, catalogue, qualificationObserver, logger)
+	// One qualification observer, built in wireQualifications, serves the gate,
+	// the move recommender and the consumer.
+	sched := wireSchedulingCopies(cfg, pool, repos, logger)
+	defer sched.cancel()
+	labourPlan, cancelLabourPlan, moves := startLabourPlanConsumer(cfg, pool, repos, catalogue, sched.qualObserver, logger)
 	defer cancelLabourPlan()
 	// readiness gates GET /readyz (ADR-0022 §graceful shutdown, ported
 	// from order-management's ADR-0025, grown by ADR-0038): the drain gate
@@ -175,10 +177,11 @@ func run(ctx context.Context) error {
 		shiftPlans:         repos.shiftPlans,
 		labourRequirements: repos.labourRequirements,
 		qualifications:     repos.qualifications,
-		qualObserver:       qualificationObserver,
+		qualObserver:       sched.qualObserver,
+		workRules:          sched.workRules,
 		assignments:        repos.assignments,
 		publisher:          repos.publisher,
-		sysClock:           sysClock,
+		sysClock:           clock.System{},
 		uow:                repos.uow,
 		measuredRate:       measuredRate,
 		idleShare:          idleShare,
@@ -202,7 +205,7 @@ func run(ctx context.Context) error {
 
 	// Stopping the Kafka consumers is step 4 of the ADR-0022 §8 shutdown
 	// sequence, after the HTTP drain.
-	stopConsumers := consumerStopper(cancelCatalogueConsumer, kafkaCatalogue, cancelRateConsumer, kafkaMeasuredRate, cancelLabourPlan, labourPlan, cancelQualification, qualification)
+	stopConsumers := consumerStopper(cancelCatalogueConsumer, kafkaCatalogue, cancelRateConsumer, kafkaMeasuredRate, cancelLabourPlan, labourPlan, sched.cancelQualification, sched.qualification, sched.cancelWorkRule, sched.workRule)
 
 	return serveWorkforce(ctx, logger, settings.httpAddr, server, readiness, repos.relay, stopConsumers, stopJobs)
 }
@@ -232,8 +235,8 @@ func logTopics(logger *slog.Logger, cfg bootConfig) {
 	if cfg.laborMode == laborModeKafkaCache {
 		consumes = append(consumes, laborperformancecache.Topic)
 	}
-	if cfg.qualificationGroup != "" {
-		consumes = append(consumes, inboundkafka.QualificationTopic)
+	if cfg.qualificationGroup != "" || cfg.workRuleGroup != "" {
+		consumes = append(consumes, inboundkafka.QualificationTopic) // one topic, one group per consumer
 	}
 	logger.Info("kafka topics",
 		"brokers", cfg.brokers,
@@ -245,10 +248,11 @@ func logTopics(logger *slog.Logger, cfg bootConfig) {
 // consumerStopper returns the step-4 shutdown action of ADR-0022 §8: cancel
 // each Kafka consumer's Run context, then release its reader. The cache
 // consumers are nil when their mode is not kafka; the labour-plan consumer is
-// always on and the qualification consumer is nil when it is not configured.
+// always on; the qualification and work-rule consumers are nil when not configured.
 func consumerStopper(cancelCatalogue context.CancelFunc, catalogue *kafkacatalog.Consumer, cancelRate context.CancelFunc, rate *laborperformancecache.Consumer,
 	cancelLabourPlan context.CancelFunc, labourPlan *inboundkafka.LabourPlanConsumer,
-	cancelQualification context.CancelFunc, qualification *inboundkafka.QualificationConsumer) func() {
+	cancelQualification context.CancelFunc, qualification *inboundkafka.QualificationConsumer,
+	cancelWorkRule context.CancelFunc, workRule *inboundkafka.WorkRuleConsumer) func() {
 	return func() {
 		cancelCatalogue()
 		if catalogue != nil {
@@ -266,6 +270,10 @@ func consumerStopper(cancelCatalogue context.CancelFunc, catalogue *kafkacatalog
 		if qualification != nil {
 			_ = qualification.Close()
 		}
+		cancelWorkRule()
+		if workRule != nil {
+			_ = workRule.Close()
+		}
 	}
 }
 
@@ -276,6 +284,7 @@ type oltpHandlerDeps struct {
 	labourRequirements ports.LabourRequirements
 	qualifications     ports.QualificationCopy
 	qualObserver       ports.QualificationObserver
+	workRules          *usecases.WorkRuleCap
 	assignments        *postgres.AssignmentRepo
 	publisher          ports.EventPublisher
 	sysClock           clock.System
@@ -298,12 +307,12 @@ func newOLTPHandler(d oltpHandlerDeps) *inbound.Handler {
 		StartAssociateShift: &usecases.StartAssociateShift{Associates: d.associates, Events: d.publisher, Clock: d.sysClock, UnitOfWork: d.uow},
 		CertifyAssociate:    &usecases.CertifyAssociate{Associates: d.associates, Events: d.publisher, Clock: d.sysClock, UnitOfWork: d.uow},
 		ProposePathPlan:     &usecases.ProposePathPlan{Events: d.publisher, Clock: d.sysClock, MeasuredRate: d.measuredRate, IdleShare: d.idleShare, IdleShareTrimThreshold: idleShareTrimThreshold, UnitOfWork: d.uow, Requirements: d.labourRequirements},
-		CommitShiftPlan:     &usecases.CommitShiftPlan{ShiftPlans: d.shiftPlans, Events: d.publisher, Clock: d.sysClock, InstalledCapacity: installedCapacity, Catalogue: d.catalogue, MaxHoursPerShift: d.maxHoursPerShift, UnitOfWork: d.uow, Requirements: d.labourRequirements},
-		AssignLabor:         &usecases.AssignLabor{Associates: d.associates, Assignments: d.assignments, Events: d.publisher, Clock: d.sysClock, MaxHoursPerShift: d.maxHoursPerShift, Catalogue: d.catalogue, Qualifications: d.qualifications, QualificationObserver: d.qualObserver, Metrics: newLaborMetrics(d.logger), UnitOfWork: d.uow},
+		CommitShiftPlan:     &usecases.CommitShiftPlan{ShiftPlans: d.shiftPlans, Events: d.publisher, Clock: d.sysClock, InstalledCapacity: installedCapacity, Catalogue: d.catalogue, MaxHoursPerShift: d.maxHoursPerShift, WorkRules: d.workRules, UnitOfWork: d.uow, Requirements: d.labourRequirements},
+		AssignLabor:         &usecases.AssignLabor{Associates: d.associates, Assignments: d.assignments, Events: d.publisher, Clock: d.sysClock, MaxHoursPerShift: d.maxHoursPerShift, WorkRules: d.workRules, Catalogue: d.catalogue, Qualifications: d.qualifications, QualificationObserver: d.qualObserver, Metrics: newLaborMetrics(d.logger), UnitOfWork: d.uow},
 		StartBreak:          &usecases.StartBreak{Associates: d.associates, Events: d.publisher, Clock: d.sysClock, UnitOfWork: d.uow},
 		EndBreak:            &usecases.EndBreak{Associates: d.associates, Events: d.publisher, Clock: d.sysClock, UnitOfWork: d.uow},
 		GetStaffingGap:      &usecases.GetStaffingGap{ShiftPlans: d.shiftPlans, Assignments: d.assignments, Events: d.publisher, Clock: d.sysClock, IdleShare: d.idleShare, UnitOfWork: d.uow, Requirements: d.labourRequirements},
-		EndAssociateShift:   &usecases.EndAssociateShift{Associates: d.associates, Assignments: d.assignments, Events: d.publisher, Clock: d.sysClock, MaxHoursPerShift: d.maxHoursPerShift, UnitOfWork: d.uow},
+		EndAssociateShift:   &usecases.EndAssociateShift{Associates: d.associates, Assignments: d.assignments, Events: d.publisher, Clock: d.sysClock, MaxHoursPerShift: d.maxHoursPerShift, WorkRules: d.workRules, UnitOfWork: d.uow},
 		Catalogue:           d.catalogue,
 		// readiness backs GET /readyz (ADR-0022 §graceful shutdown):
 		// flipped to not-ready as the FIRST step of shutdown, below,

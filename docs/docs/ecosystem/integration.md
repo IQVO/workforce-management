@@ -24,6 +24,7 @@ two REST edges are selected by an env var. The table below lists every edge in
 | In (async) | `process-path-management` | Kafka `warehouse.process-path-management.events` (`ProcessPathCreated`/`Updated`/`Deactivated`) into the in-memory process-path catalogue | always (`PATH_CATALOGUE_SOURCE` unset or `kafka`) | on; `file` is a boot error |
 | In (async) | `warehouse-planning` | Kafka `warehouse.warehouse-planning.events` (`LabourPlanCommitted`) into the Postgres labour-plan copy `labour_requirements` ([ADR 0043](../adr/0043-propose-heads-from-the-published-labour-plan.md)) | `LABOUR_PLAN_CONSUMER_GROUP` (required) | always on |
 | In (async) | `workforce-scheduling` | Kafka `warehouse.workforce-scheduling.events` (`QualificationGranted`, `QualificationRevoked`) into the Postgres qualification copy `associate_qualifications`, unioned with the legacy certification list by the AssignLabor gate ([ADR 0047](../adr/0047-associate-qualifications-as-a-local-copy.md)) | `QUALIFICATION_CONSUMER_GROUP` (optional) | off until the group is set |
+| In (async) | `workforce-scheduling` | Kafka `warehouse.workforce-scheduling.events` (`WorkRulePolicyChanged`) into the Postgres copy `site_work_rule_policy` (the longest shift of a site): the per-shift hours cap of `AssignLabor`, `EndAssociateShift` and `CommitShiftPlan` is the site's policy when one is held, `MAX_HOURS_PER_SHIFT` otherwise ([ADR 0051](../adr/0051-site-work-rule-policy-copy-max-hours-fallback.md)) | `WORK_RULE_CONSUMER_GROUP` (optional, a group of its own) | off until the group is set |
 
 The Helm chart defaults the installed-capacity edge to `http` against
 fulfillment-execution's in-cluster Service (`config.installedCapacityMode`,
@@ -233,6 +234,13 @@ the third feeds a durable Postgres copy:
   never dead-lettered. It feeds the AssignLabor gate, which accepts
   the union of the copy and the deprecated certification list. Pinned contract:
   `internal/adapters/inbound/kafka/testdata/workforce-scheduling.asyncapi.yaml`.
+  A second consumer reads the same topic on its own group
+  (`internal/adapters/inbound/kafka.WorkRuleConsumer`, `WORK_RULE_CONSUMER_GROUP`, optional: unset = off,
+  [ADR 0051](../adr/0051-site-work-rule-policy-copy-max-hours-fallback.md)): only
+  `com.warehouse.wms.workforce-scheduling.workrulepolicy.WorkRulePolicyChanged` is acted on, the CloudEvents
+  `id` is claimed and the `site_work_rule_policy` row (the longest shift of the site, 60 to 960 minutes)
+  saved under the version guard of its site in one unit of work; a value outside 60..960 is poison. It is the per-shift
+  hours cap of the site; `MAX_HOURS_PER_SHIFT` is the fallback.
 
 The two cache consumers decode every message with the CloudEvents SDK, dispatch on the
 full `type` (`com.warehouse.wes.process-path-management.processpath.ProcessPathCreated`

@@ -1,0 +1,19 @@
+# 2026/12/27 11:10:17.722703 [TestResolveNeverBelowThePolicyMinimumProp] [rapid] draw minutes: 0
+# 2026/12/27 11:10:17.722707 [TestResolveNeverBelowThePolicyMinimumProp] [rapid] draw fallback: 1
+# 2026/12/27 11:10:17.722709 [TestResolveNeverBelowThePolicyMinimumProp] [rapid] draw found: false
+# 2026/12/27 11:10:17.722709 [TestResolveNeverBelowThePolicyMinimumProp] found=false minutes=0 fallback=1: got (0, fallback), want the fallback
+# 
+v0.4.8#5565027681209505692
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
