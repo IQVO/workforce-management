@@ -350,6 +350,17 @@ subscriptions:
       process: qualification-copy
       useCases: [RecordQualification]
       purpose: Keep the local copy of the associates' qualifications (name, window, version) that the AssignLabor gate unions with the legacy certification list.
+  - id: consume-workforce-scheduling-work-rule-policy
+    operation:
+      asset: workforce-scheduling/asyncapi
+      id: publishWorkforceSchedulingEvents
+      consumerOperation: consumeWorkforceSchedulingEvents
+      event: { channel: warehouse.workforce-scheduling.events, types: [com.warehouse.wms.workforce-scheduling.workrulepolicy.WorkRulePolicyChanged] }
+    business:
+      capability: workforce.shift-planning
+      process: work-rule-policy-copy
+      useCases: [RecordWorkRulePolicy]
+      purpose: Keep the local copy of the longest shift of a site (minutes, version) that sets the per-shift hours cap of AssignLabor, EndAssociateShift and CommitShiftPlan; MAX_HOURS_PER_SHIFT is the fallback (ADR 0051; off by default).
   - id: consume-labor-performance-task-performance-recorded
     operation:
       asset: labor-performance/asyncapi
