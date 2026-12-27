@@ -15,7 +15,7 @@ import (
 
 // TTL is how long a recommendation stays open, and how old a projection may be
 // and still be acted on.
-const TTL = 10 * time.Minute
+func TTL() time.Duration { return 10 * time.Minute }
 
 // Projection states this context acts on. Any other state is neither a donor
 // nor a receiver.
@@ -51,12 +51,13 @@ type Projection struct {
 
 // Validate checks p against the producer's contract.
 func (p Projection) Validate() error {
-	switch {
-	case p.SiteCode.IsUnscoped() || p.PathId == "" || p.State == "":
+	if p.SiteCode.IsUnscoped() || p.PathId == "" || p.State == "" {
 		return fmt.Errorf("%w: site_id, path_id and state are required", ErrInvalidProjection)
-	case p.Version < 1 || p.EvaluatedAt.IsZero():
+	}
+	if p.Version < 1 || p.EvaluatedAt.IsZero() {
 		return fmt.Errorf("%w: version and evaluated_at are required", ErrInvalidProjection)
-	case p.BacklogUnits < 0 || negative(p.WorkingHeads) || negative(p.RequiredHeads):
+	}
+	if p.BacklogUnits < 0 || negative(p.WorkingHeads) || negative(p.RequiredHeads) {
 		return fmt.Errorf("%w: counts must not be negative", ErrInvalidProjection)
 	}
 	return nil

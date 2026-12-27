@@ -91,16 +91,16 @@ func TestPlanIgnoresUnusablePaths(t *testing.T) {
 		"at risk donor":          {receiver, edit(donor, func(p *Projection) { p.State = StateAtRisk })},
 		"donor without required": {receiver, edit(donor, func(p *Projection) { p.RequiredHeads = nil })},
 		"donor without working":  {receiver, edit(donor, func(p *Projection) { p.WorkingHeads = nil })},
-		"old donor":              {receiver, edit(donor, func(p *Projection) { p.EvaluatedAt = now.Add(-TTL - time.Second) })},
+		"old donor":              {receiver, edit(donor, func(p *Projection) { p.EvaluatedAt = now.Add(-TTL() - time.Second) })},
 		"receiver ok":            {edit(receiver, func(p *Projection) { p.State = StateOK }), donor},
 		"receiver no required":   {edit(receiver, func(p *Projection) { p.RequiredHeads = nil }), donor},
 		"receiver no cutoff":     {edit(receiver, func(p *Projection) { p.EarliestAtRiskCutoff = nil }), donor},
-		"old receiver":           {edit(receiver, func(p *Projection) { p.EvaluatedAt = now.Add(-TTL - time.Second) }), donor},
+		"old receiver":           {edit(receiver, func(p *Projection) { p.EvaluatedAt = now.Add(-TTL() - time.Second) }), donor},
 		"receiver satisfied":     {risk("PACK", 3, 3, cutoff), donor},
 	} {
 		t.Run(name, func(t *testing.T) { expect(t, run(t, all(0), nil, paths...)) })
 	}
-	aged := edit(donor, func(p *Projection) { p.EvaluatedAt = now.Add(-TTL) })
+	aged := edit(donor, func(p *Projection) { p.EvaluatedAt = now.Add(-TTL()) })
 	expect(t, run(t, all(0), nil, receiver, aged), move("PICK", "PACK", 2))
 }
 
@@ -128,6 +128,12 @@ func TestPlanKeepsOrExpiresOpenRecommendations(t *testing.T) {
 		t.Fatalf("expired a standing recommendation: %+v", out.Expire)
 	}
 	expect(t, out)
+
+	// Spare and eligible exactly equal to the heads are enough.
+	out = run(t, upTo(2), []Recommendation{rec("a", Proposed, 2)}, ok("PICK", 2, 0, 0), receiver)
+	if len(out.Expire) != 0 {
+		t.Fatalf("expired at the bound: %+v", out.Expire)
+	}
 
 	for name, c := range map[string]struct {
 		eligible int
@@ -190,6 +196,9 @@ func TestPlanReportsEligibilityErrors(t *testing.T) {
 }
 
 func TestDecide(t *testing.T) {
+	if TTL() != 10*time.Minute {
+		t.Fatalf("TTL() = %v", TTL())
+	}
 	open := rec("a", Proposed, 1)
 	got, err := open.Decide(Accepted, now)
 	if err != nil || got.Status != Accepted || got.DecidedAt == nil || !got.DecidedAt.Equal(now) {

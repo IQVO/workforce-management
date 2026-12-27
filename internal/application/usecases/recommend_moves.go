@@ -134,7 +134,7 @@ func (r *moveRun) apply(shiftId string, outcome moverecommendation.Outcome) erro
 	for _, p := range outcome.Propose {
 		rec := moverecommendation.Recommendation{
 			ID: r.uc.NewID(), SiteCode: r.site, ShiftId: shiftId, From: p.From, To: p.To, Heads: p.Heads,
-			CutoffAt: p.CutoffAt, CreatedAt: r.now, ExpiresAt: r.now.Add(moverecommendation.TTL),
+			CutoffAt: p.CutoffAt, CreatedAt: r.now, ExpiresAt: r.now.Add(moverecommendation.TTL()),
 			Status: moverecommendation.Proposed,
 		}
 		if err := r.uc.Store.Save(r.ctx, rec); err != nil {

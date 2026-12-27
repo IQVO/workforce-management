@@ -44,7 +44,7 @@ func TestMoveRepo_ProjectionVersionsAndDecisions(t *testing.T) {
 	}
 
 	rec := moverecommendation.Recommendation{ID: "r1", SiteCode: "WH1", ShiftId: "s1", From: "PICK", To: "PACK", Heads: 2,
-		CutoffAt: at, CreatedAt: at, ExpiresAt: at.Add(moverecommendation.TTL), Status: moverecommendation.Proposed}
+		CutoffAt: at, CreatedAt: at, ExpiresAt: at.Add(moverecommendation.TTL()), Status: moverecommendation.Proposed}
 	if err := repo.Save(ctx, rec); err != nil {
 		t.Fatalf("insert: %v", err)
 	}

@@ -77,7 +77,7 @@ func TestRecordProjection_RecommendsOnceAndClaimsTheEvent(t *testing.T) {
 	}
 	got := events.got[0].(shared.LabourMoveRecommended).LabourMove
 	want := shared.LabourMove{RecommendationId: "rec-1", SiteCode: "WH1", ShiftId: "s1", FromPathId: "PICK",
-		ToPathId: "PACK", Heads: 1, CutoffAt: cutoff, ExpiresAt: now.Add(moverecommendation.TTL)}
+		ToPathId: "PACK", Heads: 1, CutoffAt: cutoff, ExpiresAt: now.Add(moverecommendation.TTL())}
 	if got != want {
 		t.Fatalf("move = %+v", got)
 	}

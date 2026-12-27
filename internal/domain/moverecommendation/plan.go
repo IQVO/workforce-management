@@ -142,7 +142,7 @@ func (b *board) usable(path shared.PathId, state string) (Path, bool) {
 	p, ok := b.paths[path]
 	pr := p.Projection
 	ok = ok && pr.State == state && pr.WorkingHeads != nil && pr.RequiredHeads != nil &&
-		b.now.Sub(pr.EvaluatedAt) <= TTL
+		b.now.Sub(pr.EvaluatedAt) <= TTL()
 	return p, ok
 }
 
