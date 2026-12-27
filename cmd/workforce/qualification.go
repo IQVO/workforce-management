@@ -13,12 +13,10 @@ import (
 	"github.com/claudioed/workforce-management/internal/composition"
 )
 
-// wireQualifications builds the observer the gate and the consumer share and
-// starts the consumer (nil, with a no-op cancel, while its group is unset).
-func wireQualifications(cfg bootConfig, pool *pgxpool.Pool, repos *workforceRepos, logger *slog.Logger) (ports.QualificationObserver, *inboundkafka.QualificationConsumer, context.CancelFunc) {
-	observer := newQualificationObserver(logger)
-	consumer, cancel := startQualificationConsumer(cfg, pool, repos.qualifications, repos.uow, observer, logger)
-	return observer, consumer, cancel
+// wireQualifications starts the consumer that shares the observer with the gate
+// (nil, with a no-op cancel, while its group is unset).
+func wireQualifications(cfg bootConfig, pool *pgxpool.Pool, repos *workforceRepos, observer ports.QualificationObserver, logger *slog.Logger) (*inboundkafka.QualificationConsumer, context.CancelFunc) {
+	return startQualificationConsumer(cfg, pool, repos.qualifications, repos.uow, observer, logger)
 }
 
 // newQualificationRecorder is the use case the consumer applies each message
