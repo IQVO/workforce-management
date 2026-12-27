@@ -4,7 +4,7 @@
 #
 # Outbound calls: two REST edges, both to fulfillment-execution / labor-performance
 # (see the rest interactions). Events published go through the transactional
-# outbox (ADR-0016) to warehouse.workforce.events (ShiftPlanCommitted, attendance, PathHeadcountSampled) and
+# outbox (ADR-0016) to warehouse.workforce.events (ShiftPlanCommitted, attendance, PathHeadcountSampled, LabourMoveRecommended) and
 # warehouse.workforce.analytics (every domain event).
 apiVersion: warehouse/interactions/v1
 application: ../application.yaml
@@ -147,6 +147,24 @@ interactions:
       triggers:
         - { kind: schedule, ref: SamplePathHeadcount, actor: system }
       purpose: Publish how many people each process path has at each site, as counts only, so another context can project the backlog (ADR 0049).
+      criticality: best-effort
+      onFailure: outbox-retry
+
+  # --- RecommendMoves (ADR 0049, off until MOVE_RECOMMENDATIONS_ENABLED is true)
+  - id: recommend-moves-publish-labour-move-recommended
+    technology: event.publish
+    operation:
+      asset: workforce-management/asyncapi
+      id: consumeWorkforceEvents
+      effect: write
+      event: { channel: warehouse.workforce.events, type: com.warehouse.wes.workforce-management.moverecommendation.LabourMoveRecommended }
+    business:
+      capability: workforce.labor-assignment
+      process: labour-move-recommendation
+      useCase: RecommendMoves
+      triggers:
+        - { kind: event, ref: com.warehouse.wes.warehouse-planning.shiftprojection.PathProjectionUpdated, actor: system }
+      purpose: Announce a recommended move of a number of heads between paths for a supervisor to accept; nobody is moved or named (ADR 0049).
       criticality: best-effort
       onFailure: outbox-retry
 
@@ -310,6 +328,17 @@ subscriptions:
       process: labour-plan-copy
       useCases: [RecordLabourRequirement]
       purpose: Keep the local copy of the published labour plan (planned heads per site, shift and path) that ProposePathPlan reads and the staffing gap shows as requiredHeads.
+  - id: consume-warehouse-planning-path-projection
+    operation:
+      asset: warehouse-planning/asyncapi
+      id: receiveWarehousePlanningEvents
+      consumerOperation: consumeWarehousePlanningEvents
+      event: { channel: warehouse.warehouse-planning.events, types: [com.warehouse.wes.warehouse-planning.shiftprojection.PathProjectionUpdated] }
+    business:
+      capability: workforce.labor-assignment
+      process: labour-move-recommendation
+      useCases: [RecordProjection]
+      purpose: Keep the latest per-path shift projection the labour move recommendations are computed from (ADR 0049; off by default).
   - id: consume-workforce-scheduling-qualification-events
     operation:
       asset: workforce-scheduling/asyncapi

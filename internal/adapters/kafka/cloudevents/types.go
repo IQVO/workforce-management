@@ -3,9 +3,10 @@ package cloudevents
 // Entity segments of this service's `type` attribute — the aggregate that
 // raises the event, exactly as already catalogued in apis/asyncapi.yaml.
 const (
-	EntityShiftPlan  = "shiftplan"
-	EntityAssociate  = "associate"
-	EntityAssignment = "assignment"
+	EntityShiftPlan          = "shiftplan"
+	EntityAssociate          = "associate"
+	EntityAssignment         = "assignment"
+	EntityMoveRecommendation = "moverecommendation"
 )
 
 // Full CloudEvents `type` strings this service PUBLISHES. Consumers (this
@@ -23,6 +24,7 @@ const (
 	TypeLaborAssigned         = "com.warehouse.wes.workforce-management.assignment.LaborAssigned"
 	TypeLaborReassigned       = "com.warehouse.wes.workforce-management.assignment.LaborReassigned"
 	TypePathHeadcountSampled  = "com.warehouse.wes.workforce-management.assignment.PathHeadcountSampled"
+	TypeLabourMoveRecommended = "com.warehouse.wes.workforce-management.moverecommendation.LabourMoveRecommended"
 )
 
 // Full CloudEvents `type` strings this service CONSUMES from other bounded
@@ -37,6 +39,10 @@ const (
 	// requirement per site, shift and path (its ADR 0023; consumed here by
 	// ADR 0043). The only type the labour-plan consumer acts on.
 	TypeLabourPlanCommitted = "com.warehouse.wes.warehouse-planning.labourplan.LabourPlanCommitted"
+	// TypePathProjectionUpdated is warehouse-planning's per-path shift
+	// projection (its ADR 0031), consumed by the labour-plan consumer only when
+	// MOVE_RECOMMENDATIONS_ENABLED is true (ADR 0049).
+	TypePathProjectionUpdated = "com.warehouse.wes.warehouse-planning.shiftprojection.PathProjectionUpdated"
 	// TypeQualificationGranted and TypeQualificationRevoked are
 	// workforce-scheduling's qualification facts (its ADR 0011, consumed here
 	// by ADR 0047): subject and Kafka key = the associate id. Note the

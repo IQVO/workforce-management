@@ -106,6 +106,24 @@ const sidebar: SidebarsConfig = {
         },
         {
           type: "doc",
+          id: "api-reference/rest/list-move-recommendations",
+          label: "List the labour move recommendations of a site's shift",
+          className: "api-method get",
+        },
+        {
+          type: "doc",
+          id: "api-reference/rest/accept-move-recommendation",
+          label: "Accept a labour move recommendation",
+          className: "api-method post",
+        },
+        {
+          type: "doc",
+          id: "api-reference/rest/dismiss-move-recommendation",
+          label: "Dismiss a labour move recommendation",
+          className: "api-method post",
+        },
+        {
+          type: "doc",
           id: "api-reference/rest/list-staffing-gaps-for-shift",
           label: "DEPRECATED -- use GET /sites/{siteCode}/shifts/{shiftId}/staffing-gap. List the staffing gap for every path planned within one committed shift plan (fleet-wide, all-paths view)",
           className: "menu__list-item--deprecated api-method get",

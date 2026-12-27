@@ -111,7 +111,7 @@ func (p *Publisher) Close() error {
 // com.warehouse.wes.workforce-management.shiftplan.ShiftPlanCommitted, and
 // `subject` = the ShiftPlan aggregate id "<buildingId>/<shiftId>" — the same
 // value as the Kafka key; the line's path_id stays in `data`. Every other event type is ignored: the integration topic carries
-// ShiftPlanCommitted, the two attendance events and PathHeadcountSampled (ADR 0049) only. Every message is keyed with
+// ShiftPlanCommitted, the two attendance events, PathHeadcountSampled and LabourMoveRecommended (ADR 0049) only. Every message is keyed with
 // shiftPlanKey(buildingId, shiftId) — the ShiftPlan aggregate's identity
 // (ShiftPlan is keyed by building + shift, see internal/domain/shiftplan) —
 // so every PathPlan-line message for the same commit, and every subsequent
@@ -186,6 +186,10 @@ func (p *Publisher) Encode(ctx context.Context, events ...shared.DomainEvent) ([
 func (p *Publisher) encodeSingle(ctx context.Context, e shared.DomainEvent, propagator propagation.TextMapPropagator) (Encoded, bool, error) {
 	if sampled, ok := e.(shared.PathHeadcountSampled); ok {
 		enc, err := p.encodeHeadcount(ctx, sampled, propagator)
+		return enc, true, err
+	}
+	if move, ok := e.(shared.LabourMoveRecommended); ok {
+		enc, err := p.encodeLabourMove(ctx, move, propagator)
 		return enc, true, err
 	}
 	return p.encodeAttendance(ctx, e, propagator)

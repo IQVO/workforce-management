@@ -7,7 +7,8 @@ path, at what rate; direct vs indirect hours." It covers the shift-start
 planning horizon (a human commits a split of headcount across paths) and
 intra-shift assignment tracking (moving people between paths as backlogs
 deviate — the move itself stays a human call; this context makes the gap
-legible, it does not decide).
+legible, and, when enabled, recommends a number of heads to move, but never
+moves or names anyone).
 
 ## Disclaimer
 
@@ -177,6 +178,7 @@ Env vars:
 | `MIGRATIONS_DATABASE_URL` | no | `DATABASE_URL` | direct (non-PgBouncer) connection string used ONLY by the boot-time golang-migrate step ([ADR-0025](docs/docs/adr/0025-migrations-direct-postgres-connection.md)); the request pool always uses `DATABASE_URL` |
 | `MAX_HOURS_PER_SHIFT` | no | `8` | the configured max-hours-per-shift cap |
 | `PATH_HEADCOUNT_INTERVAL` | no | `0` (off) | how often head counts per process path are published as `PathHeadcountSampled` on `warehouse.workforce.events` ([ADR 0049](docs/docs/adr/0049-head-counts-per-process-path.md)); counts only; chart `config.pathHeadcountInterval` |
+| `MOVE_RECOMMENDATIONS_ENABLED` | no | `false` | consume warehouse-planning's `PathProjectionUpdated` and recommend labour moves a supervisor accepts ([ADR 0049](docs/docs/adr/0049-head-counts-per-process-path.md)); publishes `LabourMoveRecommended`; chart `config.moveRecommendationsEnabled` |
 | `HOUSEKEEPING_INTERVAL` | no | `1h` | how often the housekeeping sweeper runs ([ADR-0028](docs/docs/adr/0028-housekeeping-sweeper-idempotency-keys-and-outbox.md)); `0` disables it |
 | `IDEMPOTENCY_KEY_TTL` | no | `24h` | how long an `idempotency_keys` row is kept; `0` keeps them forever. The replay read refuses rows past the same 24 h default window at read time ([ADR 0044](docs/docs/adr/0044-idempotency-replay-classes.md) addendum) |
 | `OUTBOX_RETENTION` | no | `168h` | how long a PUBLISHED `outbox_events` row is kept; `0` keeps them forever |
@@ -318,6 +320,14 @@ three optional attribution labels, and the adapter stamps the surface:
 All bodies are JSON. `{id}` and `{pathId}` are path parameters.
 
 ```bash
+# Labour move recommendations (ADR 0049, empty unless MOVE_RECOMMENDATIONS_ENABLED).
+# Accepting records the decision; the supervisor still makes the assignments.
+curl localhost:8080/sites/WH1/shifts/shift-1/move-recommendations
+curl -X POST localhost:8080/sites/WH1/shifts/shift-1/move-recommendations/$ID/acceptances \
+  -H 'Idempotency-Key: accept-1'
+curl -X POST localhost:8080/sites/WH1/shifts/shift-1/move-recommendations/$ID/dismissals \
+  -H 'Idempotency-Key: dismiss-1'
+
 # Start an associate's shift with initial certifications. siteCode is OPTIONAL
 # (ADR-0034): the canonical facility-layout Site code the associate works at.
 curl -X POST localhost:8080/associates/assoc-1/shift-starts \

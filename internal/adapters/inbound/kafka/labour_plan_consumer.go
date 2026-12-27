@@ -18,6 +18,7 @@ import (
 	"github.com/claudioed/workforce-management/internal/adapters/kafka/cloudevents"
 	"github.com/claudioed/workforce-management/internal/application/usecases"
 	"github.com/claudioed/workforce-management/internal/domain/labourplan"
+	"github.com/claudioed/workforce-management/internal/domain/moverecommendation"
 	"github.com/claudioed/workforce-management/internal/domain/shared"
 
 	"github.com/claudioed/workforce-management/internal/adapters/decodeerr"
@@ -76,6 +77,8 @@ type labourPlanMessage struct {
 	id       string
 	req      labourplan.Requirement
 	relevant bool
+	// projection is set for a PathProjectionUpdated (ADR 0049).
+	projection *moverecommendation.Projection
 }
 
 // LabourPlanConsumer keeps the local copy of warehouse-planning's
@@ -94,6 +97,9 @@ type LabourPlanConsumer struct {
 	dlq    labourPlanDLQ
 	record *usecases.RecordLabourRequirement
 	logger *slog.Logger
+	// projections, when set, also applies PathProjectionUpdated (ADR 0049);
+	// nil ignores the type like any other.
+	projections *usecases.RecordProjection
 
 	lazy lazyReader // builds the real reader after the wait
 	wait topicWait  // ADR-0045: no group join before the topic exists
@@ -108,6 +114,13 @@ func NewLabourPlanConsumer(brokers []string, topic, group string, record *usecas
 	c := newLabourPlanConsumer(nil, newLabourPlanDLQWriter(brokers, topic+LabourPlanDLQTopicSuffix), record, logger)
 	c.lazy = lazyReader{brokers: brokers, topic: topic, groupID: group}
 	c.wait = newTopicWait(brokers, topic, c.logger)
+	return c
+}
+
+// WithProjections makes the consumer also apply PathProjectionUpdated. Call it
+// before Run; nil leaves the type ignored.
+func (c *LabourPlanConsumer) WithProjections(record *usecases.RecordProjection) *LabourPlanConsumer {
+	c.projections = record
 	return c
 }
 
@@ -195,9 +208,13 @@ func (c *LabourPlanConsumer) handleFetched(ctx context.Context, msg segmentio.Me
 
 	m, err := decodeLabourPlan(msg.Value)
 	if err != nil {
+		// An unusable projection is only our business when we consume it.
+		if errors.Is(err, moverecommendation.ErrInvalidProjection) && c.projections == nil {
+			return c.current().CommitMessages(ctx, msg)
+		}
 		return c.deadLetterLabourPlan(ctx, span, msg, err)
 	}
-	if !m.relevant {
+	if !m.relevant || (m.projection != nil && c.projections == nil) {
 		return c.current().CommitMessages(ctx, msg)
 	}
 	applied, err := c.recordWithRetry(ctx, m)
@@ -221,12 +238,20 @@ func (c *LabourPlanConsumer) recordWithRetry(ctx context.Context, m labourPlanMe
 	)
 	bounded := backoff.WithContext(backoff.WithMaxRetries(policy, maxLabourPlanAttempts-1), ctx)
 	return backoff.RetryWithData(func() (bool, error) {
-		applied, err := c.record.Execute(ctx, m.id, m.req)
-		if errors.Is(err, labourplan.ErrInvalidRequirement) {
+		applied, err := c.apply(ctx, m)
+		if errors.Is(err, labourplan.ErrInvalidRequirement) || errors.Is(err, moverecommendation.ErrInvalidProjection) {
 			return false, backoff.Permanent(err)
 		}
 		return applied, err
 	}, bounded)
+}
+
+// apply runs the use case of the message's type.
+func (c *LabourPlanConsumer) apply(ctx context.Context, m labourPlanMessage) (bool, error) {
+	if m.projection != nil {
+		return c.projections.Execute(ctx, m.id, *m.projection)
+	}
+	return c.record.Execute(ctx, m.id, m.req)
 }
 
 // deadLetterLabourPlan records cause, writes the raw message (plus error
@@ -250,6 +275,9 @@ func decodeLabourPlan(raw []byte) (labourPlanMessage, error) {
 	e, err := cloudevents.Decode(raw)
 	if err != nil {
 		return labourPlanMessage{}, fmt.Errorf("labour plan: decode event: %w", err)
+	}
+	if e.Type() == cloudevents.TypePathProjectionUpdated {
+		return decodeProjection(e)
 	}
 	if e.Type() != cloudevents.TypeLabourPlanCommitted {
 		return labourPlanMessage{}, nil

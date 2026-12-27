@@ -20,18 +20,20 @@ import (
 // starts it: cmd/mcp and cmd/a2a read the copy and never consume. The claim on
 // the CloudEvents id and the upsert share one unit of work. The returned
 // cancel stops its Run goroutine; the step-4 shutdown action
-// (consumerStopper) cancels it and closes the consumer.
-func startLabourPlanConsumer(cfg bootConfig, pool *pgxpool.Pool, requirements ports.LabourRequirements, uow ports.UnitOfWork, logger *slog.Logger) (*inboundkafka.LabourPlanConsumer, context.CancelFunc) {
+// (consumerStopper) cancels it and closes the consumer. It also returns the
+// move recommendation desk (ADR 0049), nil when the feature is off.
+func startLabourPlanConsumer(cfg bootConfig, pool *pgxpool.Pool, repos *workforceRepos, catalogue ports.PathCatalogue, logger *slog.Logger) (*inboundkafka.LabourPlanConsumer, context.CancelFunc, *usecases.DecideRecommendation) {
+	projections, moves := wireMoveRecommendations(cfg, pool, repos, catalogue)
 	ctx, cancel := context.WithCancel(context.Background())
 	record := &usecases.RecordLabourRequirement{
-		Requirements: requirements,
+		Requirements: repos.labourRequirements,
 		Processed:    postgres.NewLabourPlanConsumedEvents(pool),
-		UnitOfWork:   uow,
+		UnitOfWork:   repos.uow,
 	}
-	consumer := inboundkafka.NewLabourPlanConsumer(cfg.brokers, inboundkafka.LabourPlanTopic, cfg.labourPlanGroup, record, logger)
+	consumer := inboundkafka.NewLabourPlanConsumer(cfg.brokers, inboundkafka.LabourPlanTopic, cfg.labourPlanGroup, record, logger).WithProjections(projections)
 	go func() {
 		logger.Info("labour-plan consumer running", "topic", inboundkafka.LabourPlanTopic, "group", cfg.labourPlanGroup)
 		composition.RunConsumer(ctx, logger, "labour-plan", consumer.Run)
 	}()
-	return consumer, cancel
+	return consumer, cancel, moves
 }

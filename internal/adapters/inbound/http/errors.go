@@ -8,6 +8,7 @@ import (
 	"github.com/claudioed/workforce-management/internal/domain/assignment"
 	"github.com/claudioed/workforce-management/internal/domain/associate"
 	"github.com/claudioed/workforce-management/internal/domain/labourplan"
+	"github.com/claudioed/workforce-management/internal/domain/moverecommendation"
 	"github.com/claudioed/workforce-management/internal/domain/pathcatalog"
 	"github.com/claudioed/workforce-management/internal/domain/shared"
 	"github.com/claudioed/workforce-management/internal/domain/shiftplan"
@@ -58,7 +59,8 @@ const (
 func statusFor(err error) int {
 	switch {
 	case errors.Is(err, ports.ErrNotFound),
-		errors.Is(err, labourplan.ErrRequirementNotFound):
+		errors.Is(err, labourplan.ErrRequirementNotFound),
+		errors.Is(err, moverecommendation.ErrNotFound):
 		return http.StatusNotFound
 	case errors.Is(err, shared.ErrEmptyAssociateId),
 		errors.Is(err, shared.ErrEmptyPathId),
@@ -68,6 +70,7 @@ func statusFor(err error) int {
 		errors.Is(err, shiftplan.ErrMissingInstalledStations):
 		return http.StatusBadRequest
 	case errors.Is(err, associate.ErrAlreadyOnBreak),
+		errors.Is(err, moverecommendation.ErrNotOpen),
 		errors.Is(err, associate.ErrNotOnBreak),
 		errors.Is(err, associate.ErrOnBreak),
 		errors.Is(err, associate.ErrShiftEnded),
@@ -173,6 +176,8 @@ var problemCategoryCatalog = []struct {
 	{sentinel: shiftplan.ErrExceedsInstalledCapacity, category: problemCategory{"exceeds-installed-capacity", "Planned heads exceed the live installed capacity reported by fulfillment-execution", replayRetryable}},
 	{sentinel: shiftplan.ErrPlannedHoursExceedCapacity, category: problemCategory{"planned-hours-exceed-capacity", "Planned hours exceed capacity for planned heads within max hours per shift", replayFinal}},
 	{sentinel: ports.ErrInstalledCapacityUnavailable, category: problemCategory{"installed-capacity-unavailable", "Could not verify installed capacity against fulfillment-execution", replayRetryable}},
+	{sentinel: moverecommendation.ErrNotFound, category: problemCategory{"move-recommendation-not-found", "Move recommendation not found", replayRetryable}},
+	{sentinel: moverecommendation.ErrNotOpen, category: problemCategory{"move-recommendation-not-open", "Move recommendation is not open", replayRetryable}},
 	{sentinel: ports.ErrConcurrentModification, category: problemCategory{"concurrent-modification", "The resource was modified by another request; reload and retry", replayRetryable}},
 }
 

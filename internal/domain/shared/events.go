@@ -235,6 +235,33 @@ func (e AssociateShiftEnded) AtSite(siteCode SiteCode) AssociateShiftEnded {
 	return e
 }
 
+// LabourMove is a recommended move of a number of heads (ADR 0049). It carries
+// counts only, never an associate.
+type LabourMove struct {
+	RecommendationId string
+	SiteCode         SiteCode
+	ShiftId          string
+	FromPathId       PathId
+	ToPathId         PathId
+	Heads            int
+	CutoffAt         time.Time
+	ExpiresAt        time.Time
+}
+
+// LabourMoveRecommended is raised when a move is proposed to a supervisor.
+type LabourMoveRecommended struct {
+	baseEvent
+	LabourMove
+}
+
+// EventName implements DomainEvent.
+func (LabourMoveRecommended) EventName() string { return "LabourMoveRecommended" }
+
+// NewLabourMoveRecommended constructs a LabourMoveRecommended event.
+func NewLabourMoveRecommended(at time.Time, move LabourMove) LabourMoveRecommended {
+	return LabourMoveRecommended{baseEvent{at}, move}
+}
+
 // PathHeadcountSampled is a snapshot of how many people one site has on one
 // path at one instant (ADR 0049). It carries counts only, never an associate.
 type PathHeadcountSampled struct {

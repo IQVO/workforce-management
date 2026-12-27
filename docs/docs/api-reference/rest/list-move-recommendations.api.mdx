@@ -1,0 +1,69 @@
+---
+id: list-move-recommendations
+title: "List the labour move recommendations of a site's shift"
+description: "Recommended moves of a number of heads from one process path to another (ADR 0049), oldest first, with their current status. Heads only: nobody is named. Empty unless MOVE_RECOMMENDATIONS_ENABLED, and empty for a site or shift with none."
+sidebar_label: "List the labour move recommendations of a site's shift"
+hide_title: true
+hide_table_of_contents: true
+api: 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
+sidebar_class_name: "get api-method"
+info_path: docs/api-reference/rest/workforce-management-api
+custom_edit_url: null
+---
+
+import MethodEndpoint from "@theme/ApiExplorer/MethodEndpoint";
+import ParamsDetails from "@theme/ParamsDetails";
+import RequestSchema from "@theme/RequestSchema";
+import StatusCodes from "@theme/StatusCodes";
+import OperationTabs from "@theme/OperationTabs";
+import TabItem from "@theme/TabItem";
+import Heading from "@theme/Heading";
+import Translate from "@docusaurus/Translate";
+
+<Heading
+  as={"h1"}
+  className={"openapi__heading"}
+  children={"List the labour move recommendations of a site's shift"}
+>
+</Heading>
+
+<MethodEndpoint
+  method={"get"}
+  path={"/sites/{siteCode}/shifts/{shiftId}/move-recommendations"}
+  context={"endpoint"}
+>
+  
+</MethodEndpoint>
+
+
+
+Recommended moves of a number of heads from one process path to another (ADR 0049), oldest first, with their current status. Heads only: nobody is named. Empty unless MOVE_RECOMMENDATIONS_ENABLED, and empty for a site or shift with none.
+
+<Heading
+  id={"request"}
+  as={"h2"}
+  className={"openapi-tabs__heading"}
+>
+  <Translate id="theme.openapi.request.title">Request</Translate>
+</Heading>
+
+<ParamsDetails
+  {...require("./list-move-recommendations.ParamsDetails.json")}
+>
+  
+</ParamsDetails>
+
+<RequestSchema
+  {...require("./list-move-recommendations.RequestSchema.json")}
+>
+  
+</RequestSchema>
+
+<StatusCodes
+  {...require("./list-move-recommendations.StatusCodes.json")}
+>
+  
+</StatusCodes>
+
+
+      

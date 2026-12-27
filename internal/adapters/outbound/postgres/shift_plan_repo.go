@@ -31,8 +31,8 @@ func (r *ShiftPlanRepo) Save(ctx context.Context, sp *shiftplan.ShiftPlan) error
 	defer func() { _ = rollback(ctx) }()
 
 	if _, err := tx.Exec(ctx, `
-		INSERT INTO shift_plan (building_id, shift_id) VALUES ($1, $2)
-		ON CONFLICT (building_id, shift_id) DO NOTHING
+		INSERT INTO shift_plan (building_id, shift_id, committed_at) VALUES ($1, $2, now())
+		ON CONFLICT (building_id, shift_id) DO UPDATE SET committed_at = now()
 	`, sp.BuildingId(), sp.ShiftId()); err != nil {
 		return err
 	}
