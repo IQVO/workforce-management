@@ -142,6 +142,16 @@ for this, so the gate reads a local copy.
    example (the decoder and the consumer, for the work-rule policy and for the roster events) and one over the
    whole channel (a new message has to be consumed or named as ignored) keep that a decision, not an accident.
 
+_Amended 2026-12 (decision 6, the move recommender):_ the move recommender of [ADR 0049](./0049-head-counts-per-process-path.md)
+decision 2 runs the same check as `AssignLabor` to count who on a donor path may be assigned to the receiver, and it
+now reports the source the same way. It asks the copy first, then the legacy list, and sends the deciding side
+(`copy`, `legacy` or `none`) to the same observer, so it counts on `qualification_gate_total{source}` with the same
+label values and no new instrument. A failed read of the copy is handled as in decision 6: an error unless the legacy
+list already qualifies the person, and then only `qualification_copy_read_failures_total` shows it. The counter now
+counts every check of either caller, so one run of the recommender adds a count per person and receiver path it
+evaluates; the exit criterion below, `source="legacy"` at 0, is unchanged and now also covers the recommender. Nothing
+about the day the window is judged on changed (decision 5).
+
 ## The strangler window and the exit criteria of the 410
 
 The window opens when this change is released and `QUALIFICATION_CONSUMER_GROUP` is set. During it both sources
