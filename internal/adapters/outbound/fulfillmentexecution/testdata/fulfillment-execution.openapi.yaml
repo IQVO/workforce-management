@@ -366,6 +366,100 @@ paths:
         "500":
           $ref: "#/components/responses/InternalError"
 
+  /stations/{stationId}/equipment:
+    get:
+      operationId: getStationEquipment
+      x-pagination-exempt: view
+      tags: [Stations]
+      summary: Read the equipment the person at a station holds (read model)
+      description: >
+        What the person checked in at this station can claim with, answered from this service's local copy
+        of equipment-management facts alone (ADR 0078): nothing is requested from another service, nothing
+        is written and nothing is published. `registered` lists the units the occupant signed on to at this
+        station and is still signed on to; `granted` lists those whose unit is usable (anything but
+        AVAILABLE or IN_USE lends nothing, so a unit out of service is registered but not granted);
+        `effective` is the equipment capabilities (`access:`, `hu:`, `equip:`, sorted) of the union the claim
+        matches against, the station's registered capabilities plus the occupant's grants, computed by the
+        very function `POST /stations/{stationId}/task-claims` runs. Another occupant of the same station
+        sees none of the first one's units. `policy` is `EQUIPMENT_REQUIREMENTS` as configured: `off` answers
+        empty lists and reads nothing from the copy; `shadow` shows what `on` would use (the claim itself
+        still matches the registered capabilities only); `on` is exactly what the claim uses. The answer
+        changes when an equipment event is applied, so it is sent with `Cache-Control: no-store`. A copy that
+        cannot be read is a `500`, never a smaller answer. Ids are opaque; the unit's type is not part of
+        the answer because the copy does not keep it. Read-only, level L1; REST only (no MCP tool, no A2A skill).
+      parameters:
+        - name: stationId
+          in: path
+          required: true
+          description: The station id, as returned by `POST /stations`.
+          schema:
+            type: string
+            example: station-lift-1
+      responses:
+        "200":
+          description: The station's equipment right now.
+          headers:
+            Cache-Control:
+              description: Always `no-store`; the answer changes when an equipment event is applied.
+              schema:
+                type: string
+                enum: [no-store]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StationEquipmentResponse"
+              examples:
+                signedOn:
+                  summary: The occupant signed on to a reach truck (policy on)
+                  value:
+                    stationId: station-lift-1
+                    occupantId: worker-42
+                    policy: "on"
+                    registered:
+                      - sessionId: 0194f3c2-7b1a-7c3e-aa5d-000000000001
+                        unitId: 0194f3c2-7b1a-7c3e-8a5d-000000000001
+                        startedAt: "2026-01-01T11:50:00Z"
+                    granted:
+                      - sessionId: 0194f3c2-7b1a-7c3e-aa5d-000000000001
+                        unitId: 0194f3c2-7b1a-7c3e-8a5d-000000000001
+                        capabilities: [access:LIFT_HIGH, equip:reach-truck, hu:pallet]
+                    effective: [access:LIFT_HIGH, equip:reach-truck, hu:pallet]
+                unitOutOfService:
+                  summary: The unit left service; it is registered, nothing is granted
+                  value:
+                    stationId: station-lift-1
+                    occupantId: worker-42
+                    policy: "on"
+                    registered:
+                      - sessionId: 0194f3c2-7b1a-7c3e-aa5d-000000000001
+                        unitId: 0194f3c2-7b1a-7c3e-8a5d-000000000001
+                        startedAt: "2026-01-01T11:50:00Z"
+                    granted: []
+                    effective: []
+                policyOff:
+                  summary: The equipment policy is off (the default); the copy is not read
+                  value:
+                    stationId: station-lift-1
+                    occupantId: worker-42
+                    policy: "off"
+                    registered: []
+                    granted: []
+                    effective: []
+        "404":
+          description: No station is registered with this `stationId`.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+              example:
+                type: https://errors.fulfillment-execution.warehouse-systems.dev/station-not-found
+                title: Station not found
+                status: 404
+                detail: "usecases: station not found"
+                instance: /stations/station-lift-1/equipment
+        "500":
+          $ref: "#/components/responses/InternalError"
+
   /stations/{stationId}/task-claims:
     post:
       operationId: claimNextTask
@@ -1056,6 +1150,106 @@ paths:
                 status: 422
                 detail: "task: a RELOCATE task completes only with the confirmed quantity and the bins the move left open"
                 instance: /tasks/20260101T120000.000000000/completions
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /tasks/{id}/pick-shortages:
+    post:
+      operationId: reportPickShortage
+      tags: [Tasks]
+      summary: Report that a PICK task could not be picked in full
+      description: >
+        Ends a PICK task as `SHORTED` (terminal, ADR-0080) on behalf of the
+        station that holds its claim, and publishes `PickShortReported`. No
+        `TaskCompleted` is published. The bin and SKU come from the task's
+        pick plan; `binId` and `sku` are required when the plan does not name
+        them, and refused when they differ from it. With a plan,
+        `pickedQuantity` must be below the planned quantity. Reservation
+        recovery stays manual.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - name: id
+          in: path
+          required: true
+          description: The task id.
+          schema:
+            type: string
+            example: 20260101T120000.000000000
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PickShortageRequest"
+            examples:
+              planned:
+                summary: A task with a pick plan
+                value:
+                  stationId: station-1
+                  reason: INSUFFICIENT
+                  pickedQuantity: 4
+              planLess:
+                summary: A task without a pick plan - the picker names the bin and SKU
+                value:
+                  stationId: station-1
+                  reason: NOT_FOUND
+                  pickedQuantity: 0
+                  binId: WH1-PCK-A01-01-01-A
+                  sku: SKU-1
+      responses:
+        "204":
+          headers:
+            Idempotency-Replayed:
+              $ref: "#/components/headers/IdempotencyReplayed"
+          description: The task is SHORTED. No response body.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          description: No task exists with this id.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+              example:
+                type: https://errors.fulfillment-execution.warehouse-systems.dev/task-not-found
+                title: Task not found
+                status: 404
+                detail: "usecases: task not found"
+                instance: /tasks/20260101T120000.000000000/pick-shortages
+        "409":
+          description: >
+            The task is already completed or shorted
+            (`task-already-completed`), has no active claim, or `stationId`
+            does not own it. The same `Idempotency-Key` reused with a
+            different method, path or body is also a 409,
+            `idempotency-key-reused`.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+              example:
+                type: https://errors.fulfillment-execution.warehouse-systems.dev/task-not-claimed
+                title: Task is not currently claimed
+                status: 409
+                detail: "task: not claimed"
+                instance: /tasks/20260101T120000.000000000/pick-shortages
+        "422":
+          description: >
+            `pick-shortage-not-a-pick-task`, `pick-shortage-bin-required`
+            (no pick plan names the bin and SKU and the body does not) or
+            `invalid-pick-shortage` (unknown `reason`, a `pickedQuantity`
+            that is not short, or a `binId`/`sku` other than the planned
+            one). The task stays Claimed.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+              example:
+                type: https://errors.fulfillment-execution.warehouse-systems.dev/pick-shortage-bin-required
+                title: binId and sku are required for a task without a pick plan naming them
+                status: 422
+                detail: "task: binId and sku are required when the task has no pick plan naming them"
+                instance: /tasks/20260101T120000.000000000/pick-shortages
         "500":
           $ref: "#/components/responses/InternalError"
 
@@ -2406,7 +2600,8 @@ components:
         moved to its station by material-flow-control; the task is not
         claimable until the container arrives. The value keeps the casing the
         service emits; readers must tolerate values they do not know.
-      enum: [PENDING, CLAIMED, COMPLETED, AwaitingContainer]
+        `SHORTED` (ADR 0080) is a PICK reported short; it is terminal.
+      enum: [PENDING, CLAIMED, COMPLETED, AwaitingContainer, SHORTED]
       example: PENDING
 
     PackageStatus:
@@ -2714,6 +2909,38 @@ components:
         addedEaches: { type: integer, format: int32, minimum: 1 }
         pickedEaches: { type: integer, format: int32, minimum: 1 }
         plannedEaches: { type: integer, format: int32, minimum: 1 }
+
+    PickShortageRequest:
+      type: object
+      required: [stationId, reason, pickedQuantity]
+      properties:
+        stationId:
+          type: string
+          minLength: 1
+          description: Must match the station that currently owns the active claim.
+          example: station-1
+        reason:
+          type: string
+          enum: [NOT_FOUND, INSUFFICIENT, DAMAGED]
+          example: INSUFFICIENT
+        pickedQuantity:
+          type: integer
+          format: int32
+          minimum: 0
+          description: The eaches actually picked. Below the planned quantity when the task has a pick plan.
+          example: 4
+        binId:
+          type: string
+          minLength: 1
+          pattern: '\S'
+          description: The bin picked from. Required when the pick plan names none; otherwise it must equal the planned bin.
+          example: WH1-PCK-A01-01-01-A
+        sku:
+          type: string
+          minLength: 1
+          pattern: '\S'
+          description: The SKU asked for. Required when the task has no pick plan.
+          example: SKU-1
 
     CompleteTaskRequest:
       type: object
@@ -3074,6 +3301,75 @@ components:
             Omitted entirely (not defaulted to "") when the station has
             no recorded locationCode (ADR-0024).
           example: WH1-STOR-AMB-A07-01-01-A
+
+    StationEquipmentResponse:
+      type: object
+      required: [stationId, policy, registered, granted, effective]
+      properties:
+        stationId:
+          type: string
+          example: station-lift-1
+        occupantId:
+          type: string
+          description: The opaque id of the person checked in; omitted entirely when nobody is.
+          example: worker-42
+        policy:
+          type: string
+          enum: ["off", shadow, "on"]
+          description: The `EQUIPMENT_REQUIREMENTS` mode as configured.
+          example: "on"
+        registered:
+          type: array
+          description: >
+            The units the occupant signed on to at this station and is still signed on to, ordered by
+            start. Empty when nobody is checked in, when the occupant has none, or when the policy is `off`.
+          items:
+            $ref: "#/components/schemas/StationEquipmentSession"
+        granted:
+          type: array
+          description: The registered sessions whose unit is usable, with the capabilities that unit granted at sign-on.
+          items:
+            $ref: "#/components/schemas/StationEquipmentGrant"
+        effective:
+          type: array
+          description: >
+            The equipment capabilities (`access:`, `hu:`, `equip:`) of the station's registered capabilities
+            plus the occupant's grants, sorted. Capabilities outside those namespaces are not listed.
+          items:
+            type: string
+          example: [access:LIFT_HIGH, hu:pallet]
+
+    StationEquipmentSession:
+      type: object
+      required: [sessionId, unitId, startedAt]
+      properties:
+        sessionId:
+          type: string
+          example: 0194f3c2-7b1a-7c3e-aa5d-000000000001
+        unitId:
+          type: string
+          example: 0194f3c2-7b1a-7c3e-8a5d-000000000001
+        startedAt:
+          type: string
+          format: date-time
+          example: "2026-01-01T11:50:00Z"
+
+    StationEquipmentGrant:
+      type: object
+      required: [sessionId, unitId, capabilities]
+      properties:
+        sessionId:
+          type: string
+          example: 0194f3c2-7b1a-7c3e-aa5d-000000000001
+        unitId:
+          type: string
+          example: 0194f3c2-7b1a-7c3e-8a5d-000000000001
+        capabilities:
+          type: array
+          description: The capabilities the unit held at sign-on, sorted.
+          items:
+            type: string
+          example: [access:LIFT_HIGH, equip:reach-truck, hu:pallet]
 
     CheckInStationRequest:
       type: object
