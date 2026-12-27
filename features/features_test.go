@@ -97,7 +97,7 @@ func (r stationRegistry) InstalledCapacity(_ context.Context, capability shared.
 // installedCapacity is the live fulfillment-execution ceiling (nil means
 // unlimitedInstalledCapacity). The process-path catalogue is always the
 // fleet's real one, exactly as cmd/workforce wires it.
-func newServer(idleShare ports.IdleShareClient, installedCapacity ports.InstalledCapacityClient, measuredRate ports.MeasuredRateClient) (*httptest.Server, *harness) {
+func newServer(idleShare ports.IdleShareClient, installedCapacity ports.InstalledCapacityClient, measuredRate ports.MeasuredRateClient, movesOff bool) (*httptest.Server, *harness) {
 	associates := memory.NewAssociateRepo()
 	shiftPlans := memory.NewShiftPlanRepo()
 	assignments := memory.NewAssignmentRepo().WithAssociates(associates)
@@ -124,7 +124,18 @@ func newServer(idleShare ports.IdleShareClient, installedCapacity ports.Installe
 		Readiness:           readiness,
 	}
 
-	return httptest.NewServer(inboundhttp.NewRouter(handler, slog.New(slog.NewTextHandler(io.Discard, nil)), "")), &harness{published: pub, readiness: readiness, clock: clock, requirements: requirements,
+	moves := memory.NewMoveRepo()
+	record := &usecases.RecordProjection{Store: moves, Processed: &seenEvents{}, Recommend: &usecases.RecommendMoves{
+		Store: moves, Plans: shiftPlans, Roster: assignments, Associates: associates, Catalogue: catalogue,
+		Events: pub, Clock: clock, NewID: sequentialIDs(),
+	}}
+	if movesOff {
+		record = nil
+	} else {
+		handler.MoveRecommendations = &usecases.DecideRecommendation{Store: moves, Clock: clock}
+	}
+
+	return httptest.NewServer(inboundhttp.NewRouter(handler, slog.New(slog.NewTextHandler(io.Discard, nil)), "")), &harness{published: pub, readiness: readiness, clock: clock, requirements: requirements, projections: record,
 		sampler: &usecases.SamplePathHeadcount{Headcounts: memory.NewHeadcountRepo(assignments, associates), Events: pub, Clock: clock}}
 }
 
@@ -153,6 +164,8 @@ type world struct {
 	idleShare ports.IdleShareClient
 	stations  stationRegistry
 	measured  ports.MeasuredRateClient
+	// movesOff serves as MOVE_RECOMMENDATIONS_ENABLED=false does.
+	movesOff bool
 
 	// capabilityDown lists capabilities fulfillment-execution cannot answer
 	// for; probe counts every capacity lookup the service makes.
@@ -171,6 +184,7 @@ func (w *world) reset() {
 	w.measured = nil
 	w.capabilityDown = nil
 	w.capacityDown = false
+	w.movesOff = false
 	w.rebuild()
 	w.lastStatus = 0
 	w.lastContentType = ""
@@ -190,7 +204,7 @@ func (w *world) rebuild() {
 		capacity = unreachableCapacity{}
 	}
 	w.probe = &capacityProbe{inner: capacity, down: w.capabilityDown, calls: map[shared.Capability]int{}}
-	w.server, w.h = newServer(w.idleShare, w.probe, w.measured)
+	w.server, w.h = newServer(w.idleShare, w.probe, w.measured, w.movesOff)
 	w.client = w.server.Client()
 }
 
@@ -726,6 +740,7 @@ func InitializeScenario(sc *godog.ScenarioContext) {
 
 	registerWave2(sc, w)                  // features_wave2_test.go
 	registerHeadcount(sc, w)              // steps_headcount_test.go
+	registerMoves(sc, w)                  // steps_moves_test.go
 	registerRules(sc, w)                  // steps_rules_test.go
 	registerLabourPlan(sc, w)             // steps_labour_plan_test.go
 	registerLabourRequirementRules(sc, w) // steps_rules_test.go (ADR 0043 copy)

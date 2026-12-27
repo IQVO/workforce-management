@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 
 	"github.com/claudioed/workforce-management/internal/composition"
@@ -36,6 +37,9 @@ type bootConfig struct {
 	// consumer is not started and the AssignLabor gate reads an empty copy, so a
 	// release can ship before the topic and the group exist.
 	qualificationGroup string
+	// moveRecommendations is MOVE_RECOMMENDATIONS_ENABLED (ADR 0049), default
+	// false.
+	moveRecommendations bool
 }
 
 // errNoLabourPlanGroup names the required group of the labour-plan consumer.
@@ -72,6 +76,13 @@ func loadBootConfig() (bootConfig, error) {
 		qualificationGroup: strings.TrimSpace(os.Getenv("QUALIFICATION_CONSUMER_GROUP")),
 	}
 	var errs []error
+	if v := strings.TrimSpace(os.Getenv("MOVE_RECOMMENDATIONS_ENABLED")); v != "" {
+		on, err := strconv.ParseBool(v)
+		if err != nil {
+			errs = append(errs, errors.New("MOVE_RECOMMENDATIONS_ENABLED must be true or false"))
+		}
+		cfg.moveRecommendations = on
+	}
 	if cfg.databaseURL == "" {
 		errs = append(errs, composition.ErrNoDatabase)
 	}

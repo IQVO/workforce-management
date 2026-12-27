@@ -38,6 +38,9 @@ type Handler struct {
 	EndBreak            *usecases.EndBreak
 	GetStaffingGap      *usecases.GetStaffingGap
 	EndAssociateShift   *usecases.EndAssociateShift
+	// MoveRecommendations is nil unless MOVE_RECOMMENDATIONS_ENABLED (ADR
+	// 0049): the list is then empty and there is nothing to decide.
+	MoveRecommendations *usecases.DecideRecommendation
 
 	// Catalogue validates every caller-supplied path_id against the
 	// fleet's declared process-path catalogue before it is used to
@@ -138,6 +141,9 @@ func NewRouter(h *Handler, logger *slog.Logger, serviceName string, opts ...Rout
 	idempotent.Post("/associates/{id}/break-starts", h.startBreak)
 	idempotent.Post("/associates/{id}/break-ends", h.endBreak)
 	idempotent.Post("/associates/{id}/shift-ends", h.endShift)
+	r.Get("/sites/{siteCode}/shifts/{shiftId}/move-recommendations", h.listMoveRecommendations)
+	idempotent.Post("/sites/{siteCode}/shifts/{shiftId}/move-recommendations/{id}/acceptances", h.acceptMoveRecommendation)
+	idempotent.Post("/sites/{siteCode}/shifts/{shiftId}/move-recommendations/{id}/dismissals", h.dismissMoveRecommendation)
 	r.Get("/paths/{pathId}/staffing-gap", h.staffingGap)
 	// Canonical route (ADR 0035): the path segment is the Site code, both the
 	// plan lookup key and the associate scope.

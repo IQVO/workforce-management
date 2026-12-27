@@ -65,6 +65,10 @@ assignments fall below a path's committed `plannedHeads`, it raises
 `PathUnderstaffed` — a **flag, not a decision**. It surfaces the gap. A human
 responds, and records the response with `AssignLabor`.
 
+Amended by [ADR 0049](./0049-head-counts-per-process-path.md) decision 2: the context may **recommend** moving a number
+of heads from one path to another, off by default. A supervisor accepts or dismisses; accepting moves nobody and no
+person is named.
+
 `fulfillment-execution` gets what it needs from this context **read-only**: it
 reads certifications to gate a station claim, and may read the staffing-gap read
 model (`GetStaffingGap`). It never writes here, and this context never learns

@@ -107,6 +107,8 @@ change.
 | `exceeds-installed-capacity` | 409 | RETRYABLE | the live ceiling is fetched from fulfillment-execution at commit time (ADR 0014); stations are installed and removed |
 | `planned-hours-exceed-capacity` | 409 | FINAL | plannedHours vs plannedHeads × maxHoursPerShift — every operand is request data times boot-time config |
 | `installed-capacity-unavailable` | 503 | RETRYABLE | dependency not ready (ADR 0014); also a 5xx, never stored (ADR 0027 addendum) |
+| `move-recommendation-not-found` | 404 | RETRYABLE | a later projection pass creates recommendations (ADR 0049) |
+| `move-recommendation-not-open` | 409 | RETRYABLE | it reads recommendation state that other requests and events change; not storing it is the safe class (ADR 0049) |
 | `concurrent-modification` | 409 | RETRYABLE | optimistic-lock loss (ADR 0021): the competing writer's commit is what changes the answer |
 | `idempotency-key-required` | 400 | FINAL | middleware pre-check; answered before any transaction exists, never stored |
 | `idempotency-key-invalid` | 400 | FINAL | middleware pre-check (ADR 0042); never stored |

@@ -35,6 +35,9 @@ type harness struct {
 	// requirements is the local copy of warehouse-planning's labour plan
 	// (ADR 0043) the scenarios seed, as the consumer would.
 	requirements *memory.LabourRequirementRepo
+	// projections applies a PathProjectionUpdated as the consumer would; nil
+	// while move recommendations are off.
+	projections *usecases.RecordProjection
 	// sampler runs one head count sampling pass (ADR 0049), as the
 	// scheduled adapter would.
 	sampler *usecases.SamplePathHeadcount

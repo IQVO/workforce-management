@@ -23,6 +23,7 @@
 //	OUTBOX_RELAY_INTERVAL       relay poll interval (default 1s)
 //	OUTBOX_MAX_ATTEMPTS         failures before the relay excludes a row (default 20, 0 = unlimited)
 //	PATH_HEADCOUNT_INTERVAL     head count sampling interval (ADR 0049; default 0 = off)
+//	MOVE_RECOMMENDATIONS_ENABLED  labour move recommendations (ADR 0049; default false)
 //	SHUTDOWN_DRAIN_DELAY        wait after flipping /readyz before closing (default 10s)
 //
 // /readyz is the drain gate AND a Postgres ping AND a Kafka metadata check
@@ -158,7 +159,7 @@ func run(ctx context.Context) error {
 		return err
 	}
 	logTopics(logger, cfg)
-	labourPlan, cancelLabourPlan := startLabourPlanConsumer(cfg, pool, repos.labourRequirements, repos.uow, logger)
+	labourPlan, cancelLabourPlan, moves := startLabourPlanConsumer(cfg, pool, repos, catalogue, logger)
 	defer cancelLabourPlan()
 	qualificationObserver, qualification, cancelQualification := wireQualifications(cfg, pool, repos, logger)
 	defer cancelQualification()
@@ -187,7 +188,7 @@ func run(ctx context.Context) error {
 		idempotencyPool:    pool,
 		logger:             logger,
 	})
-
+	handler.MoveRecommendations = moves
 	server := newHTTPServer(settings.httpAddr, inbound.NewRouter(handler, logger, serviceName))
 
 	// The background jobs: the housekeeping sweeper (ADR-0028) bounds

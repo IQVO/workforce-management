@@ -870,6 +870,175 @@ paths:
         "500":
           $ref: "#/components/responses/InternalError"
 
+  /sites/{siteCode}/shifts/{shiftId}/move-recommendations:
+    get:
+      operationId: listMoveRecommendations
+      summary: List the labour move recommendations of a site's shift
+      description: >-
+        Recommended moves of a number of heads from one process path to
+        another (ADR 0049), oldest first, with their current status. Heads
+        only: nobody is named. Empty unless MOVE_RECOMMENDATIONS_ENABLED, and
+        empty for a site or shift with none.
+      tags: [Staffing]
+      parameters:
+        - $ref: "#/components/parameters/SiteCodePath"
+        - $ref: "#/components/parameters/ShiftId"
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: One page of recommendations.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MoveRecommendationPage"
+              example:
+                items:
+                  - recommendationId: 9b2c
+                    siteCode: WH1
+                    shiftId: shift-1
+                    fromPathId: PICK
+                    toPathId: PACK
+                    heads: 2
+                    status: PROPOSED
+                    cutoffAt: "2026-12-26T13:00:00Z"
+                    createdAt: "2026-12-26T12:00:00Z"
+                    expiresAt: "2026-12-26T12:10:00Z"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /sites/{siteCode}/shifts/{shiftId}/move-recommendations/{id}/acceptances:
+    post:
+      operationId: acceptMoveRecommendation
+      summary: Accept a labour move recommendation
+      description: >-
+        Records the supervisor's decision to accept an open recommendation
+        (ADR 0049). It moves nobody and changes no assignment: the supervisor
+        then assigns people with POST /associates/{id}/assignments.
+      tags: [Staffing]
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/SiteCodePath"
+        - $ref: "#/components/parameters/ShiftId"
+        - name: id
+          in: path
+          required: true
+          description: The recommendation id.
+          schema:
+            type: string
+            minLength: 1
+          example: 9b2c
+      responses:
+        "200":
+          headers:
+            Idempotency-Replayed:
+              $ref: "#/components/headers/IdempotencyReplayed"
+          description: The recommendation, now ACCEPTED.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MoveRecommendation"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          description: >-
+            No such recommendation for this site and shift, or the feature is
+            off (move-recommendation-not-found).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+              example:
+                type: https://errors.workforce-management.warehouse-systems.dev/move-recommendation-not-found
+                title: Move recommendation not found
+                status: 404
+                detail: move recommendation not found
+                instance: /sites/WH1/shifts/shift-1/move-recommendations/9b2c/acceptances
+        "409":
+          description: >-
+            The recommendation was already accepted or dismissed, or has expired
+            (move-recommendation-not-open). Also concurrent-modification, and
+            idempotency-key-reused when the key was used with another request.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+              example:
+                type: https://errors.workforce-management.warehouse-systems.dev/move-recommendation-not-open
+                title: Move recommendation is not open
+                status: 409
+                detail: move recommendation is not open
+                instance: /sites/WH1/shifts/shift-1/move-recommendations/9b2c/acceptances
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /sites/{siteCode}/shifts/{shiftId}/move-recommendations/{id}/dismissals:
+    post:
+      operationId: dismissMoveRecommendation
+      summary: Dismiss a labour move recommendation
+      description: >-
+        Records the supervisor's decision to dismiss an open recommendation
+        (ADR 0049). It moves nobody and changes no assignment: the supervisor
+        then assigns people with POST /associates/{id}/assignments.
+      tags: [Staffing]
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/SiteCodePath"
+        - $ref: "#/components/parameters/ShiftId"
+        - name: id
+          in: path
+          required: true
+          description: The recommendation id.
+          schema:
+            type: string
+            minLength: 1
+          example: 9b2c
+      responses:
+        "200":
+          headers:
+            Idempotency-Replayed:
+              $ref: "#/components/headers/IdempotencyReplayed"
+          description: The recommendation, now DISMISSED.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MoveRecommendation"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          description: >-
+            No such recommendation for this site and shift, or the feature is
+            off (move-recommendation-not-found).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+              example:
+                type: https://errors.workforce-management.warehouse-systems.dev/move-recommendation-not-found
+                title: Move recommendation not found
+                status: 404
+                detail: move recommendation not found
+                instance: /sites/WH1/shifts/shift-1/move-recommendations/9b2c/dismissals
+        "409":
+          description: >-
+            The recommendation was already accepted or dismissed, or has expired
+            (move-recommendation-not-open). Also concurrent-modification, and
+            idempotency-key-reused when the key was used with another request.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+              example:
+                type: https://errors.workforce-management.warehouse-systems.dev/move-recommendation-not-open
+                title: Move recommendation is not open
+                status: 409
+                detail: move recommendation is not open
+                instance: /sites/WH1/shifts/shift-1/move-recommendations/9b2c/dismissals
+        "500":
+          $ref: "#/components/responses/InternalError"
+
   /buildings/{buildingId}/shifts/{shiftId}/staffing-gap:
     get:
       operationId: listStaffingGapsForShift
@@ -1647,6 +1816,54 @@ components:
           description: Whether the associate currently has an active assignment.
           example: true
 
+    MoveRecommendationPage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/MoveRecommendation"
+        nextCursor:
+          type: string
+          description: Opaque cursor of the next page; absent on the last page.
+    MoveRecommendation:
+      type: object
+      required: [recommendationId, siteCode, shiftId, fromPathId, toPathId, heads, status, cutoffAt, createdAt, expiresAt]
+      properties:
+        recommendationId:
+          type: string
+        siteCode:
+          type: string
+        shiftId:
+          type: string
+        fromPathId:
+          type: string
+          description: Canonical donor path id.
+        toPathId:
+          type: string
+          description: Canonical receiver path id.
+        heads:
+          type: integer
+          minimum: 1
+          description: Number of people to move.
+        status:
+          type: string
+          enum: [PROPOSED, ACCEPTED, DISMISSED, EXPIRED]
+        cutoffAt:
+          type: string
+          format: date-time
+          description: The receiver's earliest at-risk cutoff.
+        createdAt:
+          type: string
+          format: date-time
+        expiresAt:
+          type: string
+          format: date-time
+        decidedAt:
+          type: string
+          format: date-time
+          description: When a supervisor accepted or dismissed it.
     StaffingGapPage:
       type: object
       required: [items]

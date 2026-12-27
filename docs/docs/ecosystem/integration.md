@@ -53,6 +53,16 @@ keyed `<siteCode>/<pathId>`, only while `PATH_HEADCOUNT_INTERVAL` is set (defaul
 `{site_code, path_id, working_heads, on_break_heads, observed_at, version}`: counts, never an associate id. No sibling
 consumes it yet.
 
+## Labour move recommendations
+
+Off unless `MOVE_RECOMMENDATIONS_ENABLED=true` ([ADR 0049](../adr/0049-head-counts-per-process-path.md) decision 2).
+
+- **In:** `com.warehouse.wes.warehouse-planning.shiftprojection.PathProjectionUpdated` on
+  `warehouse.warehouse-planning.events`, read by the labour-plan consumer. An unusable payload goes to the same
+  `.dlq` topic.
+- **Out:** `com.warehouse.wes.workforce-management.moverecommendation.LabourMoveRecommended` on
+  `warehouse.workforce.events`, keyed `<siteCode>/<shiftId>`. Heads and counts only. No sibling consumes it.
+
 ## The publisher
 
 There is one publisher: the transactional outbox relay writes to Kafka

@@ -207,6 +207,10 @@ config:
   # How often head counts per process path are published on
   # warehouse.workforce.events (ADR 0049). "0" (default) = off.
   pathHeadcountInterval: "0"
+  # Labour move recommendations (ADR 0049): consume PathProjectionUpdated and
+  # recommend moves a supervisor accepts. Off by default. Needs
+  # pathHeadcountInterval and warehouse-planning's shift projection to be on.
+  moveRecommendationsEnabled: false
   idempotencyKeyTtl: "24h"
   outboxRetention: "168h"
   # Graceful shutdown (ADR-0022 section 8): after SIGTERM /readyz flips to

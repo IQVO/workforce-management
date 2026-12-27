@@ -17,11 +17,13 @@ type shiftPlanKey struct {
 type ShiftPlanRepo struct {
 	mu   sync.RWMutex
 	byID map[shiftPlanKey]*shiftplan.ShiftPlan
+	// latest is the shift of the last plan saved per building.
+	latest map[string]string
 }
 
 // NewShiftPlanRepo constructs an empty ShiftPlanRepo.
 func NewShiftPlanRepo() *ShiftPlanRepo {
-	return &ShiftPlanRepo{byID: make(map[shiftPlanKey]*shiftplan.ShiftPlan)}
+	return &ShiftPlanRepo{byID: make(map[shiftPlanKey]*shiftplan.ShiftPlan), latest: map[string]string{}}
 }
 
 // Save stores a snapshot of sp.
@@ -29,6 +31,7 @@ func (r *ShiftPlanRepo) Save(ctx context.Context, sp *shiftplan.ShiftPlan) error
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	key := shiftPlanKey{sp.BuildingId(), sp.ShiftId()}
+	r.latest[sp.BuildingId()] = sp.ShiftId()
 	r.byID[key] = shiftplan.Rehydrate(sp.BuildingId(), sp.ShiftId(), sp.Lines())
 	return nil
 }
