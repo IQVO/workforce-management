@@ -59,6 +59,10 @@ info:
 
     **What a consumer of the time off event must do.** The same delivery rules hold. (1) **Dedupe by the CloudEvents `id`.** (2) **Keep the highest `version` per `time_off_id`.** (3) Skip, never crash on, a `reason_code` it does not know: the list can grow by a new code without a new type.
 
+    **Published, flex offers.** The `FlexOffer` aggregate (ADR 0019) raises three events on the same topic, entity `flexoffer`: `FlexOfferOpened` when a site offers extra heads on one scheduled shift and path, `FlexOfferAccepted` for each head an associate takes (with `heads_accepted`, the count so far), and `FlexOfferClosed` when the offer ends: `reason` is `FILLED` when the last head was accepted, or the code of the closure (`GAP_CLOSED`, a VET whose gap the roster or a plan closed; `SURPLUS_GONE`, a VTO whose surplus is gone; `SHIFT_CANCELLED`; `SHIFT_RESCHEDULED`, the shift moved and the window is past its bound; `WITHDRAWN`, a planner closed it; `WINDOW_ENDED`). A VET (voluntary extra time) offers an associate who is not on the shift an assignment, capped by the open gap of the coverage; a VTO (voluntary time off) offers an associate who is on the shift to leave, capped by the surplus. The acceptance of the last head is two transitions, so it raises `FlexOfferAccepted` and then `FlexOfferClosed` with `reason` `FILLED`, at versions one after the other. Kafka key and CloudEvents subject: `<site>/<scheduled_shift_id>/<path>` (a site or a path may hold a slash: read the `data`, never split the key). `version` is the version of the offer: 1 when it opens and one more for each transition. The acceptance does not name the associate: the roster events (`AssociateScheduled`, `AssociateUnscheduled`) say who works the shift. No wage, cost, score or performance field exists in an offer and none is an input of who may accept it.
+
+    **What a consumer of the flex offer events must do.** The same delivery rules hold. (1) **Dedupe by the CloudEvents `id`.** (2) **Keep the highest `version` per (`site`, `scheduled_shift_id`, `path`, `flex_offer_id`)**: apply an event only when its `version` is higher than the one held for that offer, never by receive order. (3) Skip, never crash on, a `kind` or a `reason` it does not know: the lists can grow by a new code without a new type.
+
     **What a consumer of the adherence event must do.** The same delivery rules hold. (1) **Dedupe by the CloudEvents `id`.** (2) **Keep the highest `version` per (`scheduled_shift_id`, `associate_id`)**: apply an event only when its `version` is higher than the one held for that key, never when it is equal or lower. (3) **Ignore unknown `type` values** on the topic. (4) **A breaking change is a new `.v2` type**, never a mutation of this one.
 
     **Consumed, attendance.** `AssociateShiftStarted` and `AssociateShiftEnded` of workforce-management (topic `warehouse.workforce.events`, types `com.warehouse.wes.workforce-management.associate.AssociateShiftStarted` and `...AssociateShiftEnded`, dataschemas `urn:warehouse:workforce-management:events:AssociateShiftStarted:v1` and `...AssociateShiftEnded:v1`), copied from the producer's own contract and pinned byte for byte (ADR 0016). Key and subject are the associate id; `data` is `associate_id` and, when the producer knows it, `site_code` (omitted when unknown: such a fact is stored and counted, never matched to a site and never read as all sites). The consumer is off unless `ATTENDANCE_CONSUMER_GROUP` is set. Every other type on that topic (`ShiftPlanCommitted`) is deliberately ignored; an unusable message goes to `warehouse.workforce.events.dlq`. No call is made to workforce-management.
@@ -99,6 +103,12 @@ channels:
         $ref: '#/components/messages/ScheduleAdherenceMissed'
       TimeOffApproved:
         $ref: '#/components/messages/TimeOffApproved'
+      FlexOfferOpened:
+        $ref: '#/components/messages/FlexOfferOpened'
+      FlexOfferAccepted:
+        $ref: '#/components/messages/FlexOfferAccepted'
+      FlexOfferClosed:
+        $ref: '#/components/messages/FlexOfferClosed'
   warehousePlanningEvents:
     address: warehouse.warehouse-planning.events
     title: warehouse-planning integration topic (consumed)
@@ -146,7 +156,7 @@ operations:
     action: send
     title: Publish workforce-scheduling events
     summary: Publish the shift calendar, work profile, work rule and roster events through the transactional outbox.
-    description: The service sends the events of the ScheduledShift, WorkProfile, WorkRulePolicy, WorkSchedule and TimeOffRequest aggregates and of the coverage and adherence read models to `warehouse.workforce-scheduling.events`. Consumers route on the full `type`.
+    description: The service sends the events of the ScheduledShift, WorkProfile, WorkRulePolicy, WorkSchedule, TimeOffRequest and FlexOffer aggregates and of the coverage and adherence read models to `warehouse.workforce-scheduling.events`. Consumers route on the full `type`.
     tags:
     - name: shift
     - name: associate
@@ -154,6 +164,7 @@ operations:
     - name: schedule
     - name: coverage
     - name: adherence
+    - name: flexoffer
     channel:
       $ref: '#/channels/workforceSchedulingEvents'
     messages:
@@ -168,6 +179,9 @@ operations:
     - $ref: '#/channels/workforceSchedulingEvents/messages/CoverageGapDetected'
     - $ref: '#/channels/workforceSchedulingEvents/messages/ScheduleAdherenceMissed'
     - $ref: '#/channels/workforceSchedulingEvents/messages/TimeOffApproved'
+    - $ref: '#/channels/workforceSchedulingEvents/messages/FlexOfferOpened'
+    - $ref: '#/channels/workforceSchedulingEvents/messages/FlexOfferAccepted'
+    - $ref: '#/channels/workforceSchedulingEvents/messages/FlexOfferClosed'
 components:
   messages:
     ShiftScheduled:
@@ -763,6 +777,139 @@ components:
             reason_code: ANNUAL_LEAVE
             version: 2
             occurred_at: '2026-12-21T09:00:00Z'
+    FlexOfferOpened:
+      x-no-consumer-reason: 'pending: no context consumes flex offers yet (ADR 0019); the console and warehouse-ops-agent are the intended readers and each declares these types in its own asyncapi when its consumer lands, and this reason is removed then.'
+      name: FlexOfferOpened
+      title: FlexOfferOpened
+      summary: A site offered extra heads, or time off, on a scheduled shift and path.
+      description: "CloudEvents 1.0 structured event of type `com.warehouse.wms.workforce-scheduling.flexoffer.FlexOfferOpened`. Raised once, when an offer is opened, at version 1 with `heads_accepted` 0. A VET is opened only over an open gap of the coverage of the shift and path and a VTO only over a surplus, with `heads_offered` capped by it. Dedupe on the CloudEvents `id`; keep the highest `version` per offer."
+      contentType: application/cloudevents+json
+      headers:
+        $ref: '#/components/schemas/EventHeaders'
+      payload:
+        $ref: '#/components/schemas/FlexOfferOpenedEvent'
+      bindings:
+        kafka:
+          key:
+            type: string
+            description: "The site, the scheduled shift and the path, site/scheduled_shift_id/path (the CloudEvents subject): the transitions of the offers of one row of the coverage stay in order on one partition. A site or a path may hold a slash: read the fields of `data`, never split the key."
+      examples:
+      - name: vet-opened
+        payload:
+          specversion: '1.0'
+          id: 9f7c2a1e-4b3d-4c5a-8e6f-1a2b3c4d5e31
+          source: /warehouse/workforce-scheduling
+          type: com.warehouse.wms.workforce-scheduling.flexoffer.FlexOfferOpened
+          subject: WH1/0194f3c2-7b1a-7c3e-8a5d-1234567890ab/PICK
+          datacontenttype: application/json
+          dataschema: urn:warehouse:workforce-scheduling:events:FlexOfferOpened:v1
+          time: '2026-12-26T09:00:00Z'
+          data:
+            site: WH1
+            flex_offer_id: 0194f3c2-7b1a-7c3e-8a5f-1234567890ab
+            scheduled_shift_id: 0194f3c2-7b1a-7c3e-8a5d-1234567890ab
+            path: PICK
+            kind: VET
+            heads_offered: 2
+            heads_accepted: 0
+            version: 1
+            occurred_at: '2026-12-26T09:00:00Z'
+    FlexOfferAccepted:
+      x-no-consumer-reason: 'pending: no context consumes flex offers yet (ADR 0019); the console and warehouse-ops-agent are the intended readers and each declares these types in its own asyncapi when its consumer lands, and this reason is removed then.'
+      name: FlexOfferAccepted
+      title: FlexOfferAccepted
+      summary: An associate took one head of an offer.
+      description: "CloudEvents 1.0 structured event of type `com.warehouse.wms.workforce-scheduling.flexoffer.FlexOfferAccepted`. Raised once for each head accepted, with `heads_accepted` the count so far. A VET acceptance became an assignment of the published schedule and a VTO acceptance removed one, in the same unit of work, so the roster events of the same change are on the topic as well. A second acceptance by an associate who holds a head is a replay and raises nothing. Dedupe on the CloudEvents `id`; keep the highest `version` per offer."
+      contentType: application/cloudevents+json
+      headers:
+        $ref: '#/components/schemas/EventHeaders'
+      payload:
+        $ref: '#/components/schemas/FlexOfferAcceptedEvent'
+      bindings:
+        kafka:
+          key:
+            type: string
+            description: "The site, the scheduled shift and the path, site/scheduled_shift_id/path (the CloudEvents subject): the transitions of the offers of one row of the coverage stay in order on one partition. A site or a path may hold a slash: read the fields of `data`, never split the key."
+      examples:
+      - name: head-accepted
+        payload:
+          specversion: '1.0'
+          id: 9f7c2a1e-4b3d-4c5a-8e6f-1a2b3c4d5e32
+          source: /warehouse/workforce-scheduling
+          type: com.warehouse.wms.workforce-scheduling.flexoffer.FlexOfferAccepted
+          subject: WH1/0194f3c2-7b1a-7c3e-8a5d-1234567890ab/PICK
+          datacontenttype: application/json
+          dataschema: urn:warehouse:workforce-scheduling:events:FlexOfferAccepted:v1
+          time: '2026-12-26T10:00:00Z'
+          data:
+            site: WH1
+            flex_offer_id: 0194f3c2-7b1a-7c3e-8a5f-1234567890ab
+            scheduled_shift_id: 0194f3c2-7b1a-7c3e-8a5d-1234567890ab
+            path: PICK
+            kind: VET
+            heads_offered: 2
+            heads_accepted: 1
+            version: 2
+            occurred_at: '2026-12-26T10:00:00Z'
+    FlexOfferClosed:
+      x-no-consumer-reason: 'pending: no context consumes flex offers yet (ADR 0019); the console and warehouse-ops-agent are the intended readers and each declares these types in its own asyncapi when its consumer lands, and this reason is removed then.'
+      name: FlexOfferClosed
+      title: FlexOfferClosed
+      summary: An offer ended, filled or closed.
+      description: "CloudEvents 1.0 structured event of type `com.warehouse.wms.workforce-scheduling.flexoffer.FlexOfferClosed`. Raised once, when an offer ends. `reason` is `FILLED` when the last head was accepted (the event follows the FlexOfferAccepted of that head, one version higher), or the code of the closure: `GAP_CLOSED` (a VET: the roster or a labour plan closed the gap, in the unit of work of that change), `SURPLUS_GONE` (a VTO: the surplus is gone), `SHIFT_CANCELLED` (the shift was cancelled), `SHIFT_RESCHEDULED` (a reschedule of the shift left the window past its bound: a VET must close by the start and a VTO by the end), `WITHDRAWN` (a planner closed it) or `WINDOW_ENDED` (its window is over and a planner, the next offer of the key or a change of the coverage closed it). Nothing closes an offer by the passing of time alone: an offer whose window is over refuses acceptances and stays OPEN until one of these. Dedupe on the CloudEvents `id`; keep the highest `version` per offer."
+      contentType: application/cloudevents+json
+      headers:
+        $ref: '#/components/schemas/EventHeaders'
+      payload:
+        $ref: '#/components/schemas/FlexOfferClosedEvent'
+      bindings:
+        kafka:
+          key:
+            type: string
+            description: "The site, the scheduled shift and the path, site/scheduled_shift_id/path (the CloudEvents subject): the transitions of the offers of one row of the coverage stay in order on one partition. A site or a path may hold a slash: read the fields of `data`, never split the key."
+      examples:
+      - name: filled
+        payload:
+          specversion: '1.0'
+          id: 9f7c2a1e-4b3d-4c5a-8e6f-1a2b3c4d5e33
+          source: /warehouse/workforce-scheduling
+          type: com.warehouse.wms.workforce-scheduling.flexoffer.FlexOfferClosed
+          subject: WH1/0194f3c2-7b1a-7c3e-8a5d-1234567890ab/PICK
+          datacontenttype: application/json
+          dataschema: urn:warehouse:workforce-scheduling:events:FlexOfferClosed:v1
+          time: '2026-12-26T11:00:00Z'
+          data:
+            site: WH1
+            flex_offer_id: 0194f3c2-7b1a-7c3e-8a5f-1234567890ab
+            scheduled_shift_id: 0194f3c2-7b1a-7c3e-8a5d-1234567890ab
+            path: PICK
+            kind: VET
+            heads_offered: 2
+            heads_accepted: 2
+            version: 4
+            occurred_at: '2026-12-26T11:00:00Z'
+            reason: FILLED
+      - name: gap-closed
+        payload:
+          specversion: '1.0'
+          id: 9f7c2a1e-4b3d-4c5a-8e6f-1a2b3c4d5e34
+          source: /warehouse/workforce-scheduling
+          type: com.warehouse.wms.workforce-scheduling.flexoffer.FlexOfferClosed
+          subject: WH1/0194f3c2-7b1a-7c3e-8a5d-1234567890ab/PICK
+          datacontenttype: application/json
+          dataschema: urn:warehouse:workforce-scheduling:events:FlexOfferClosed:v1
+          time: '2026-12-26T10:30:00Z'
+          data:
+            site: WH1
+            flex_offer_id: 0194f3c2-7b1a-7c3e-8a5f-1234567890ab
+            scheduled_shift_id: 0194f3c2-7b1a-7c3e-8a5d-1234567890ab
+            path: PICK
+            kind: VET
+            heads_offered: 2
+            heads_accepted: 1
+            version: 3
+            occurred_at: '2026-12-26T10:30:00Z'
+            reason: GAP_CLOSED
   schemas:
     LabourPlanCommittedEvent:
       type: object
@@ -1971,6 +2118,315 @@ components:
           const: urn:warehouse:workforce-scheduling:events:TimeOffApproved:v1
         data:
           $ref: '#/components/schemas/TimeOffApprovedData'
+    FlexOfferOpenedData:
+      type: object
+      description: "Where a flex offer stands after one transition. Keep the highest `version` per offer. The associate who took a head is not named here. No wage, cost, score or performance field exists."
+      required:
+      - site
+      - flex_offer_id
+      - scheduled_shift_id
+      - path
+      - kind
+      - heads_offered
+      - heads_accepted
+      - version
+      - occurred_at
+      properties:
+        site:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: The site code (1 to 64 bytes) of the offer.
+        flex_offer_id:
+          type: string
+          pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+          description: The offer (a canonical lower-case version 7 UUID).
+        scheduled_shift_id:
+          type: string
+          pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+          description: The scheduled shift the offer is about.
+        path:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: The process path, the one the coverage and the intended path of an assignment use, compared byte for byte.
+        kind:
+          type: string
+          enum:
+          - VET
+          - VTO
+          description: VET (voluntary extra time) offers an associate who is not on the shift an assignment; VTO (voluntary time off) offers an associate who is on it to leave. A consumer skips a kind it does not know.
+        heads_offered:
+          type: integer
+          minimum: 1
+          maximum: 100
+          description: The heads the offer holds.
+        heads_accepted:
+          type: integer
+          minimum: 0
+          maximum: 100
+          description: The heads taken so far, never more than `heads_offered`.
+        version:
+          type: integer
+          minimum: 1
+          description: The version of the offer after the transition, 1 when it opened and one more for each transition.
+        occurred_at:
+          type: string
+          format: date-time
+          description: When the transition happened (UTC).
+    FlexOfferOpenedEvent:
+      type: object
+      description: The CloudEvents 1.0 envelope of FlexOfferOpened.
+      required:
+      - specversion
+      - id
+      - source
+      - type
+      - subject
+      - time
+      - datacontenttype
+      - dataschema
+      - data
+      properties:
+        specversion:
+          type: string
+          const: '1.0'
+        id:
+          type: string
+          minLength: 1
+          description: 'CloudEvents id (UUID version 4), minted once for the occurrence and stored with the outbox row: a relay retry republishes the same id. Consumers dedupe on it.'
+        source:
+          type: string
+          const: /warehouse/workforce-scheduling
+        type:
+          type: string
+          const: com.warehouse.wms.workforce-scheduling.flexoffer.FlexOfferOpened
+        subject:
+          type: string
+          minLength: 1
+          description: The site, the scheduled shift and the path, site/scheduled_shift_id/path; also the Kafka message key.
+        time:
+          type: string
+          format: date-time
+          description: When the domain event occurred (UTC).
+        datacontenttype:
+          type: string
+          const: application/json
+        dataschema:
+          type: string
+          const: urn:warehouse:workforce-scheduling:events:FlexOfferOpened:v1
+        data:
+          $ref: '#/components/schemas/FlexOfferOpenedData'
+    FlexOfferAcceptedData:
+      type: object
+      description: "Where a flex offer stands after one transition. Keep the highest `version` per offer. The associate who took a head is not named here. No wage, cost, score or performance field exists."
+      required:
+      - site
+      - flex_offer_id
+      - scheduled_shift_id
+      - path
+      - kind
+      - heads_offered
+      - heads_accepted
+      - version
+      - occurred_at
+      properties:
+        site:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: The site code (1 to 64 bytes) of the offer.
+        flex_offer_id:
+          type: string
+          pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+          description: The offer (a canonical lower-case version 7 UUID).
+        scheduled_shift_id:
+          type: string
+          pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+          description: The scheduled shift the offer is about.
+        path:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: The process path, the one the coverage and the intended path of an assignment use, compared byte for byte.
+        kind:
+          type: string
+          enum:
+          - VET
+          - VTO
+          description: VET (voluntary extra time) offers an associate who is not on the shift an assignment; VTO (voluntary time off) offers an associate who is on it to leave. A consumer skips a kind it does not know.
+        heads_offered:
+          type: integer
+          minimum: 1
+          maximum: 100
+          description: The heads the offer holds.
+        heads_accepted:
+          type: integer
+          minimum: 0
+          maximum: 100
+          description: The heads taken so far, never more than `heads_offered`.
+        version:
+          type: integer
+          minimum: 1
+          description: The version of the offer after the transition, 1 when it opened and one more for each transition.
+        occurred_at:
+          type: string
+          format: date-time
+          description: When the transition happened (UTC).
+    FlexOfferAcceptedEvent:
+      type: object
+      description: The CloudEvents 1.0 envelope of FlexOfferAccepted.
+      required:
+      - specversion
+      - id
+      - source
+      - type
+      - subject
+      - time
+      - datacontenttype
+      - dataschema
+      - data
+      properties:
+        specversion:
+          type: string
+          const: '1.0'
+        id:
+          type: string
+          minLength: 1
+          description: 'CloudEvents id (UUID version 4), minted once for the occurrence and stored with the outbox row: a relay retry republishes the same id. Consumers dedupe on it.'
+        source:
+          type: string
+          const: /warehouse/workforce-scheduling
+        type:
+          type: string
+          const: com.warehouse.wms.workforce-scheduling.flexoffer.FlexOfferAccepted
+        subject:
+          type: string
+          minLength: 1
+          description: The site, the scheduled shift and the path, site/scheduled_shift_id/path; also the Kafka message key.
+        time:
+          type: string
+          format: date-time
+          description: When the domain event occurred (UTC).
+        datacontenttype:
+          type: string
+          const: application/json
+        dataschema:
+          type: string
+          const: urn:warehouse:workforce-scheduling:events:FlexOfferAccepted:v1
+        data:
+          $ref: '#/components/schemas/FlexOfferAcceptedData'
+    FlexOfferClosedData:
+      type: object
+      description: "Where a flex offer stands after one transition. Keep the highest `version` per offer. The associate who took a head is not named here. No wage, cost, score or performance field exists."
+      required:
+      - site
+      - flex_offer_id
+      - scheduled_shift_id
+      - path
+      - kind
+      - heads_offered
+      - heads_accepted
+      - version
+      - occurred_at
+      - reason
+      properties:
+        site:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: The site code (1 to 64 bytes) of the offer.
+        flex_offer_id:
+          type: string
+          pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+          description: The offer (a canonical lower-case version 7 UUID).
+        scheduled_shift_id:
+          type: string
+          pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+          description: The scheduled shift the offer is about.
+        path:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: The process path, the one the coverage and the intended path of an assignment use, compared byte for byte.
+        kind:
+          type: string
+          enum:
+          - VET
+          - VTO
+          description: VET (voluntary extra time) offers an associate who is not on the shift an assignment; VTO (voluntary time off) offers an associate who is on it to leave. A consumer skips a kind it does not know.
+        heads_offered:
+          type: integer
+          minimum: 1
+          maximum: 100
+          description: The heads the offer holds.
+        heads_accepted:
+          type: integer
+          minimum: 0
+          maximum: 100
+          description: The heads taken so far, never more than `heads_offered`.
+        version:
+          type: integer
+          minimum: 1
+          description: The version of the offer after the transition, 1 when it opened and one more for each transition.
+        occurred_at:
+          type: string
+          format: date-time
+          description: When the transition happened (UTC).
+        reason:
+          type: string
+          enum:
+          - FILLED
+          - GAP_CLOSED
+          - SURPLUS_GONE
+          - SHIFT_CANCELLED
+          - SHIFT_RESCHEDULED
+          - WITHDRAWN
+          - WINDOW_ENDED
+          description: How the offer ended, FILLED when the last head was accepted, or the code of the closure. A consumer skips a code it does not know.
+    FlexOfferClosedEvent:
+      type: object
+      description: The CloudEvents 1.0 envelope of FlexOfferClosed.
+      required:
+      - specversion
+      - id
+      - source
+      - type
+      - subject
+      - time
+      - datacontenttype
+      - dataschema
+      - data
+      properties:
+        specversion:
+          type: string
+          const: '1.0'
+        id:
+          type: string
+          minLength: 1
+          description: 'CloudEvents id (UUID version 4), minted once for the occurrence and stored with the outbox row: a relay retry republishes the same id. Consumers dedupe on it.'
+        source:
+          type: string
+          const: /warehouse/workforce-scheduling
+        type:
+          type: string
+          const: com.warehouse.wms.workforce-scheduling.flexoffer.FlexOfferClosed
+        subject:
+          type: string
+          minLength: 1
+          description: The site, the scheduled shift and the path, site/scheduled_shift_id/path; also the Kafka message key.
+        time:
+          type: string
+          format: date-time
+          description: When the domain event occurred (UTC).
+        datacontenttype:
+          type: string
+          const: application/json
+        dataschema:
+          type: string
+          const: urn:warehouse:workforce-scheduling:events:FlexOfferClosed:v1
+        data:
+          $ref: '#/components/schemas/FlexOfferClosedData'
     EventHeaders:
       type: object
       description: The Kafka headers every message carries. `content-type` marks the structured CloudEvents mode; `traceparent` and `tracestate` are the W3C trace context of the request that raised the event, captured when the event was written (not when the relay sent it).

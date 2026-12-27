@@ -250,13 +250,30 @@ func TestQualificationConsumerIgnoresAnApprovedTimeOff(t *testing.T) {
 	}
 }
 
+// Flex offers are not acted on by this consumer; it skips them without error.
+func TestQualificationConsumerIgnoresFlexOffers(t *testing.T) {
+	spec := loadPinnedScheduling(t)
+	for _, name := range []string{"FlexOfferOpened", "FlexOfferAccepted", "FlexOfferClosed"} {
+		examples := spec.Components.Messages[name].Examples
+		if len(examples) == 0 {
+			t.Fatalf("the pinned spec carries no %s example", name)
+		}
+		for _, ex := range examples {
+			m, err := decodeQualification(spec.example(t, name, ex.Name))
+			if err != nil || m.relevant {
+				t.Errorf("%s/%s: decode = %+v, %v; want ignored without error", name, ex.Name, m, err)
+			}
+		}
+	}
+}
+
 // A message the producer adds to the channel has to be decided on: either this
 // consumer acts on it, or it is named here as ignored, deliberately.
 func TestEveryMessageOfThePinnedChannelIsConsumedOrDeliberatelyIgnored(t *testing.T) {
 	s := loadPinnedScheduling(t)
 	consumed := []string{"QualificationGranted", "QualificationRevoked"}
 	ignored := []string{"ShiftScheduled", "ShiftCancelled", "WorkRulePolicyChanged",
-		"SchedulePublished", "AssociateScheduled", "AssociateUnscheduled", "CoverageGapDetected", "ScheduleAdherenceMissed", "TimeOffApproved"}
+		"SchedulePublished", "AssociateScheduled", "AssociateUnscheduled", "CoverageGapDetected", "ScheduleAdherenceMissed", "TimeOffApproved", "FlexOfferOpened", "FlexOfferAccepted", "FlexOfferClosed"}
 	for name := range s.Channels["workforceSchedulingEvents"].Messages {
 		if !slices.Contains(consumed, name) && !slices.Contains(ignored, name) {
 			t.Errorf("the pinned channel carries %s: decide whether this consumer acts on it or add it to the ignored list with its own test", name)
