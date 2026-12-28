@@ -13,8 +13,9 @@ import (
 	"github.com/claudioed/workforce-management/internal/composition"
 )
 
-// wireQualifications builds the observer the gate and the consumer share and
-// starts the consumer (nil, with a no-op cancel, while its group is unset).
+// wireQualifications builds the observer the gate, the move recommender and the
+// consumer share and starts the consumer (nil, with a no-op cancel, while its
+// group is unset).
 func wireQualifications(cfg bootConfig, pool *pgxpool.Pool, repos *workforceRepos, logger *slog.Logger) (ports.QualificationObserver, *inboundkafka.QualificationConsumer, context.CancelFunc) {
 	observer := newQualificationObserver(logger)
 	consumer, cancel := startQualificationConsumer(cfg, pool, repos.qualifications, repos.uow, observer, logger)

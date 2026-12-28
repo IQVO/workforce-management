@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/claudioed/workforce-management/internal/adapters/outbound/postgres"
 	"github.com/claudioed/workforce-management/internal/domain/qualification"
 	"github.com/claudioed/workforce-management/internal/domain/shared"
 )
@@ -62,5 +63,23 @@ func TestNewQualificationRecorderCarriesTheCopyTheClaimsAndTheUnitOfWork(t *test
 	uc := newQualificationRecorder(copyRepo, claims, uow)
 	if uc.Qualifications != copyRepo || uc.Processed != claims || uc.UnitOfWork != uow {
 		t.Fatalf("recorder = %+v, want the composed copy, claims and unit of work", uc)
+	}
+}
+
+// The move recommender asks the same copy and reports to the same observer as
+// AssignLabor (ADR 0047): without the observer the legacy source of its checks
+// would never be counted.
+func TestWireMoveRecommendationsSharesTheQualificationCopyAndObserver(t *testing.T) {
+	copyRepo := postgres.NewQualificationRepo(nil)
+	observer := stubObserver{}
+	record, _ := wireMoveRecommendations(bootConfig{moveRecommendations: true}, nil, &workforceRepos{qualifications: copyRepo}, nil, observer)
+	if record == nil {
+		t.Fatal("the recommender is not wired while the feature is on")
+	}
+	if record.Recommend.Qualifications != copyRepo {
+		t.Error("RecommendMoves.Qualifications is not the composed copy")
+	}
+	if record.Recommend.QualificationObserver != observer {
+		t.Error("RecommendMoves.QualificationObserver is not the composed observer")
 	}
 }
