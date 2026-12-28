@@ -6,7 +6,9 @@ Owns "who is on shift, on which process path, at what rate; direct vs
 indirect hours." Covers the **shift-start planning horizon** (a human commits
 a headcount split across paths) plus **intra-shift assignment tracking**
 (moving people between paths as backlogs deviate — the move itself is a human
-call; this context makes the gap legible, it does not decide). It stops at
+call; this context makes the gap legible and, with
+`MOVE_RECOMMENDATIONS_ENABLED=true` (default off, ADR 0049), recommends moves a
+supervisor accepts or dismisses; it does not decide). It stops at
 the **path boundary**: it never links an associate to a specific task —
 individual task dispatch belongs to `fulfillment-execution`. Docs:
 <https://iqvo.github.io/workforce-management/> and [`docs/`](docs/).
