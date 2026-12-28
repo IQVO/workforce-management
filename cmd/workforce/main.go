@@ -160,10 +160,12 @@ func run(ctx context.Context) error {
 		return err
 	}
 	logTopics(logger, cfg)
-	labourPlan, cancelLabourPlan, moves := startLabourPlanConsumer(cfg, pool, repos, catalogue, logger)
-	defer cancelLabourPlan()
+	// One qualification observer, built in wireQualifications, serves the gate,
+	// the move recommender and the consumer.
 	sched := wireSchedulingCopies(cfg, pool, repos, logger)
 	defer sched.cancel()
+	labourPlan, cancelLabourPlan, moves := startLabourPlanConsumer(cfg, pool, repos, catalogue, sched.qualObserver, logger)
+	defer cancelLabourPlan()
 	// readiness gates GET /readyz (ADR-0022 §graceful shutdown, ported
 	// from order-management's ADR-0025, grown by ADR-0038): the drain gate
 	// AND a Postgres ping AND a Kafka metadata check. Flipped not-ready as

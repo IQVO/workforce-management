@@ -7,7 +7,6 @@ import (
 
 	"github.com/claudioed/workforce-management/internal/application/ports"
 	"github.com/claudioed/workforce-management/internal/domain/moverecommendation"
-	"github.com/claudioed/workforce-management/internal/domain/qualification"
 	"github.com/claudioed/workforce-management/internal/domain/shared"
 )
 
@@ -22,10 +21,13 @@ type RecommendMoves struct {
 	// Qualifications and Catalogue feed the same qualification check as
 	// AssignLabor; both are optional.
 	Qualifications ports.QualificationCopy
-	Catalogue      ports.PathCatalogue
-	Events         ports.EventPublisher
-	Clock          ports.Clock
-	NewID          func() string
+	// QualificationObserver reports which side of the union decided each
+	// check, as AssignLabor does (ADR 0047). Optional: nil means "not observed".
+	QualificationObserver ports.QualificationObserver
+	Catalogue             ports.PathCatalogue
+	Events                ports.EventPublisher
+	Clock                 ports.Clock
+	NewID                 func() string
 }
 
 // moveRun is one site's pass.
@@ -113,14 +115,8 @@ func (r *moveRun) qualified(id shared.AssociateId, required shared.Certification
 	if shift.CanBeAssigned() != nil {
 		return false, nil
 	}
-	if shift.HasCertification(required) || r.uc.Qualifications == nil {
-		return shift.HasCertification(required), nil
-	}
-	held, err := r.uc.Qualifications.ListByAssociate(r.ctx, id)
-	if err != nil {
-		return false, err
-	}
-	return qualification.Evaluate(held, string(required), qualification.DayOf(r.now)).Qualifies, nil
+	gate := qualificationGate{copy: r.uc.Qualifications, observer: r.uc.QualificationObserver}
+	return gate.holds(r.ctx, shift, required, r.now)
 }
 
 func (r *moveRun) apply(shiftId string, outcome moverecommendation.Outcome) error {

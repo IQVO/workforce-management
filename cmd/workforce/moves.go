@@ -11,8 +11,9 @@ import (
 )
 
 // wireMoveRecommendations builds the two use cases of ADR 0049 decision 2, both
-// nil unless MOVE_RECOMMENDATIONS_ENABLED is true.
-func wireMoveRecommendations(cfg bootConfig, pool *pgxpool.Pool, repos *workforceRepos, catalogue ports.PathCatalogue) (*usecases.RecordProjection, *usecases.DecideRecommendation) {
+// nil unless MOVE_RECOMMENDATIONS_ENABLED is true. The recommender reports the
+// qualification source to the observer AssignLabor uses (ADR 0047).
+func wireMoveRecommendations(cfg bootConfig, pool *pgxpool.Pool, repos *workforceRepos, catalogue ports.PathCatalogue, observer ports.QualificationObserver) (*usecases.RecordProjection, *usecases.DecideRecommendation) {
 	if !cfg.moveRecommendations {
 		return nil, nil
 	}
@@ -23,7 +24,7 @@ func wireMoveRecommendations(cfg bootConfig, pool *pgxpool.Pool, repos *workforc
 		Processed: postgres.NewLabourPlanConsumedEvents(pool),
 		Recommend: &usecases.RecommendMoves{
 			Store: store, Plans: repos.shiftPlans, Roster: repos.assignments, Associates: repos.associates,
-			Qualifications: repos.qualifications, Catalogue: catalogue, Events: repos.publisher,
+			Qualifications: repos.qualifications, QualificationObserver: observer, Catalogue: catalogue, Events: repos.publisher,
 			Clock: sysClock, NewID: outboundkafka.NewEventID,
 		},
 		UnitOfWork: repos.uow,
